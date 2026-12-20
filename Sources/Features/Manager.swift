@@ -107,15 +107,42 @@ final class Manager: ObservableObject {
     @Published var emergencyAvailable = true
     private(set) var showsIcon = true
 
-    // The window is also the protected landing point for borrowed menus and
-    // recovery drags. Keep its ID and autosave position, just like the divider.
-    func setIconVisible(_ visible: Bool, image: NSImage?) {
-        guard showsIcon != visible else { return }
+    private weak var suiteItem: NSStatusItem?
+    private var embedded = false
+    var anchorItem: NSStatusItem? { showsIcon ? button : suiteItem }
+
+    // AppKit pads even a one-point status item. Remove the entire slot.
+    // The Suite owns its item and can replace it independently of our icon.
+    func setIconVisible(_ visible: Bool, image: NSImage?, suite: NSStatusItem? = nil) {
+        let changed = !embedded || showsIcon != visible || suiteItem !== suite
+        embedded = true
+        suiteItem = suite
         showsIcon = visible
-        guard !services.isPreview else { return }
+        guard changed, !services.isPreview else { return }
+        button.isVisible = visible
         if let control = button.button { configureIcon(control, image: image) }
-        button.length = showsIcon ? NSStatusItem.squareLength : 1
         refresh()
+    }
+
+    var needsDivider: Bool { !embedded || folded || busy }
+
+    private func syncDivider() {
+        guard supported, !services.isPreview, divider.isVisible != needsDivider else { return }
+        divider.isVisible = needsDivider
+        divider.button?.isEnabled = false
+    }
+
+    private func anchor(_ rows: [Item], at boundary: Item) -> MenuAnchor? {
+        let id = anchorItem.map { UInt32(clamping: $0.button?.window?.windowNumber ?? 0) }
+        guard let anchor = MenuAnchor(rows: rows, iconID: id, boundary: boundary) else { return nil }
+        // Before folding, the expanded group can push the divider offscreen.
+        guard folded else { return anchor }
+        guard let top = NSScreen.screens.first?.frame.maxY,
+              NSScreen.screens.contains(where: { screen in
+                  let display = BarDisplay(frame: screen.frame, right: screen.auxiliaryTopRightArea, desktopTop: top)
+                  return anchor.isOnDisplay(display, boundary: boundary)
+              }) else { return nil }
+        return anchor
     }
 
     func configureIcon(_ control: NSButton, image: NSImage?) {
@@ -126,8 +153,8 @@ final class Manager: ObservableObject {
         control.toolTip = showsIcon ? (message ?? "BarZen") : nil
     }
 
-    var buttonID: UInt32 { UInt32(clamping: button.button?.window?.windowNumber ?? 0) }
-    var dividerID: UInt32 { UInt32(clamping: divider.button?.window?.windowNumber ?? 0) }
+    var buttonID: UInt32 { showsIcon ? UInt32(clamping: button.button?.window?.windowNumber ?? 0) : 0 }
+    var dividerID: UInt32 { divider.isVisible ? UInt32(clamping: divider.button?.window?.windowNumber ?? 0) : 0 }
     private let os: ZenOSVersion
     var menuAccess: ZenCapability {
         ZenCapability.evaluate(on: os, supportedMajors: [15, 26], requiresAccessibility: true, trusted: trusted)
@@ -176,7 +203,9 @@ final class Manager: ObservableObject {
         UserDefaults.standard.register(defaults: ["NSStatusItem Preferred Position BarZen": 240,
                                      "NSStatusItem Preferred Position Boundary": 10000])
         button.autosaveName = "BarZen"
+        button.isVisible = true
         divider.autosaveName = "Boundary"
+        divider.isVisible = true
         divider.button?.isEnabled = false
     }
 
@@ -226,8 +255,7 @@ final class Manager: ObservableObject {
         guard readAccess() else { return false }
         let rows = Item.bar()
         guard let wall = rows.first(where: { $0.id == dividerID }),
-              let handle = rows.first(where: { $0.id == buttonID && $0.visible }),
-              abs(wall.point.y - handle.point.y) < 5, wall.frame.minX < handle.frame.minX else { return false }
+              anchor(rows, at: wall) != nil else { return false }
         let slots = placementRows(rows, boundary:wall).map {
             Slot($0.id, $0.key, left:$0.frame.midX < wall.frame.minX)
         }
@@ -296,16 +324,19 @@ final class Manager: ObservableObject {
                         keys:group.map(\.id))
         }
         if !deferredLayout, retryAfter == nil, !busy, !paused, canManage,
-           currentLayout != verifiedLayout,
-           let handle = rows.first(where: { $0.id == buttonID && $0.visible }),
-           let wall = rows.first(where: { $0.id == dividerID && $0.frame.minX < handle.frame.minX }),
-           abs(wall.point.y - handle.point.y) < 5 {
-            let slots = placementRows(rows, boundary: wall).map {
-                Slot($0.id, $0.key, left: $0.frame.midX < wall.frame.minX)
+           currentLayout != verifiedLayout {
+            let visible = Set(rows.filter(\.visible).map(\.id))
+            if let wall = rows.first(where: { $0.id == dividerID }), anchor(rows, at: wall) != nil {
+                let slots = placementRows(rows, boundary: wall).map {
+                    Slot($0.id, $0.key, left: $0.frame.midX < wall.frame.minX)
+                }
+                rememberVerified(slots, visible: visible, ordered: ordering(rows) == nil)
+            } else if !divider.isVisible && hidden.isEmpty && !folded {
+                rememberVerified(rows.map { Slot($0.id, $0.key, left: false) },
+                                 visible: visible, ordered: ordering(rows) == nil)
             }
-            rememberVerified(slots, visible: Set(rows.filter(\.visible).map(\.id)),
-                             ordered: ordering(rows) == nil)
         }
+        syncDivider()
     }
 
     private func clearFailures() {
@@ -490,9 +521,10 @@ final class Manager: ObservableObject {
 
     private func resetDivider() {
         NSStatusBar.system.removeStatusItem(divider)
-        defaults.set(10000,forKey:"NSStatusItem Preferred Position Boundary")
+        UserDefaults.standard.set(10000,forKey:"NSStatusItem Preferred Position Boundary")
         divider = NSStatusBar.system.statusItem(withLength:1)
         divider.autosaveName = "Boundary"
+        divider.isVisible = true
         divider.button?.isEnabled = false
         folded = false
     }
@@ -503,16 +535,16 @@ final class Manager: ObservableObject {
         folded = false
     }
 
-    private func restore(_ item:Item, in all:[Item], fallback:Item) async {
+    private func restore(_ item:Item, in all:[Item], fallback:MenuAnchor) async {
         let previous = origins.last { $0.owner == item.key && $0.window == item.id }
         let candidates = all.filter {
             $0.id != item.id && $0.id != dividerID && $0.reachable(beside: fallback)
         }
         let anchor = previous?.neighbor(in: candidates.map { Slot($0.id, $0.key, left: false) })
         let neighbor = candidates.first { $0.id == anchor }
-        let destination = neighbor ?? fallback
-        guard destination.visible, item.id != destination.id else { return }
-        if await drag(item,beside:destination,left:true) {
+        let destination = neighbor.map(MenuAnchor.init(icon:)) ?? fallback
+        guard item.id != destination.item.id else { return }
+        if await drag(item,beside:destination.item,left:destination.left) {
             try? await Task.sleep(for:.milliseconds(175))
         }
     }
@@ -536,8 +568,9 @@ final class Manager: ObservableObject {
         clearFailures()
         guard !services.isPreview else { finished?(); return }
         if showsIcon { button.button?.toolTip = reason ?? "BarZen · Hiding paused" }
-        guard !origins.isEmpty, canManage, readAccess() else { finished?(); return }
+        guard !origins.isEmpty, canManage, readAccess() else { syncDivider(); finished?(); return }
         busy = true
+        syncDivider()
         let token = generation
         schedule { [self] in
             defer { finished?() }
@@ -545,7 +578,8 @@ final class Manager: ObservableObject {
             for entry in origins.reversed() {
                 guard await waitForInput(token) else { break }
                 let all = Item.bar()
-                guard let handle = all.first(where:{ $0.id == buttonID }),
+                guard let wall = all.first(where: { $0.id == dividerID }),
+                      let handle = anchor(all, at: wall),
                       let item = all.first(where:{ $0.key == entry.owner && $0.id == entry.window }) else { continue }
                 await restore(item,in:all,fallback:handle)
             }
@@ -649,10 +683,16 @@ final class Manager: ObservableObject {
         if paused && layoutRecovery.waiting {
             var slots: [Slot]?
             var repairable = Set<UInt32>()
-            if canManage, dragInputIsIdle(automatic:true),
-               let boundary = rows.first(where: { $0.id == dividerID }),
-               let handle = rows.first(where: { $0.id == buttonID && $0.visible }),
-               abs(boundary.point.y - handle.point.y) < 5, boundary.frame.minX < handle.frame.minX {
+            let idle = canManage && dragInputIsIdle(automatic:true)
+            if idle && !divider.isVisible {
+                // While paused there is no hidden side. Require two stable,
+                // fully visible scans before reattaching and checking placement.
+                let managed = rows.filter { $0.key != nil }
+                if managed.allSatisfy(\.visible) {
+                    slots = managed.map { Slot($0.id, $0.key, left: false) }
+                }
+            } else if idle, let boundary = rows.first(where: { $0.id == dividerID }),
+                      anchor(rows, at: boundary) != nil {
                 let bar = placementRows(rows, boundary:boundary)
                 let left = leftArrivals(bar, boundary:boundary)
                 for item in left where item.eligible && item.visible && !arrivals.exhausted(item.id)
@@ -667,21 +707,32 @@ final class Manager: ObservableObject {
             return
         }
         guard !paused, canManage, !hidden.isEmpty || customLayout else { return }
-        guard let boundary = rows.first(where: { $0.id == dividerID }) else {
-            if folded { recover("Hiding paused because the divider is missing.", transientLayout:true) }
-            else if membershipChanged { apply() }
+        let boundary = rows.first { $0.id == dividerID }
+        if folded && boundary == nil {
+            recover("Hiding paused because the divider is missing.", transientLayout:true)
             return
         }
         let hiding = Set(hidden.keys)
         let candidates = rows.compactMap { item -> HiddenRetry.Candidate? in
             guard let owner = failedOwners[item.id], item.key == owner, hiding.contains(owner),
-                  item.visible, abs(item.point.y - boundary.point.y) < 5 else { return nil }
-            return .init(id:item.id, owner:owner, pid:item.pid, frame:item.frame, divider:boundary.frame)
+                  item.visible else { return nil }
+            if let boundary, abs(item.point.y - boundary.point.y) >= 5 { return nil }
+            // A failed first hide still gets its bounded retry after detaching.
+            return .init(id:item.id, owner:owner, pid:item.pid, frame:item.frame, divider:boundary?.frame ?? .null)
         }
         guard dragInputIsIdle(automatic:true) else { hiddenRetry.next([]); return }
         if let retry = hiddenRetry.next(candidates) {
             failedOwners.removeValue(forKey:retry)
             apply(keepFolded:true)
+            return
+        }
+        guard let boundary else {
+            // Detaching the idle divider is itself a membership change.
+            // Only put it back for work that actually needs a new pass.
+            if membershipChanged && (ordering(rows) != nil || rows.contains(where: {
+                guard let key = $0.key else { return false }
+                return hiding.contains(key) && failedOwners[$0.id] == nil
+            })) { apply(keepFolded:true) }
             return
         }
         let skipping = skipped
@@ -713,6 +764,7 @@ final class Manager: ObservableObject {
             return
         }
         busy = true
+        syncDivider()
         message = nil
         if showsIcon { button.button?.toolTip = "BarZen" }
         let token = generation
@@ -757,7 +809,9 @@ final class Manager: ObservableObject {
 
     private func remember(_ item: Item, owner: String, in rows: [Item]) {
         if origins.contains(where: { $0.window == item.id && $0.owner == owner }) { return }
-        let next = rows.first { $0.frame.minX >= item.frame.maxX && $0.id != dividerID && $0.reachable(beside: item) }
+        let next = rows.first {
+            $0.frame.minX >= item.frame.maxX && $0.id != dividerID && $0.reachable(beside: MenuAnchor(icon: item))
+        }
         origins.append(Origin(owner:owner, window:item.id, next:next?.id, nextOwner:next?.key))
         defaults.synchronize()
     }
@@ -798,8 +852,7 @@ final class Manager: ObservableObject {
             let all = Item.bar()
             reconcileFailures(all)
             guard let boundary = all.first(where: { $0.id == dividerID }),
-                  let handle = all.first(where: { $0.id == buttonID }), handle.visible,
-                  abs(boundary.point.y - handle.point.y) < 5, boundary.frame.minX < handle.frame.minX else {
+                  let handle = anchor(all, at: boundary) else {
                 if resumingGroup {
                     resumingGroup = false
                     resetDivider()
@@ -847,15 +900,15 @@ final class Manager: ObservableObject {
                     let after = Item.bar()
                     let visible = Set(after.filter(\.visible).map(\.id))
                     let remaining = Set(after.map(\.id))
-                    guard visible.contains(buttonID), kept.intersection(remaining).isSubset(of:visible) else {
+                    guard let wall = after.first(where: { $0.id == dividerID }),
+                          anchor(after, at: wall) != nil, kept.intersection(remaining).isSubset(of:visible) else {
                         recover("Hiding paused because the layout changed.", transientLayout:true); return
                     }
                     missed = after.filter {
-                        $0.visible && abs($0.point.y - handle.point.y) < 5 &&
+                        $0.visible && abs($0.point.y - wall.point.y) < 5 &&
                         failedOwners[$0.id] == nil && hidden[$0.key ?? ""] != nil
                     }
-                    guard let wall = after.first(where: { $0.id == dividerID }),
-                          let target = missed.first, let owner = target.key else { break }
+                    guard let target = missed.first, let owner = target.key else { break }
                     let rows = placementRows(after, boundary:wall) + after.filter { $0.id == buttonID }
                     guard let source = bypassSource(for:target, boundary:wall, rows:rows,
                                                     state:&foldedBypass) else { break }
@@ -899,9 +952,9 @@ final class Manager: ObservableObject {
                     case .reveal:
                         let firstVisible = bar.first {
                             $0.visible && $0.frame.minX >= boundary.frame.maxX - 1 &&
-                            $0.frame.minX < handle.frame.minX && $0.key != nil
+                            handle.left && $0.frame.minX < handle.item.frame.minX && $0.key != nil
                         }
-                        await restore(item,in:all,fallback:firstVisible ?? handle)
+                        await restore(item,in:all,fallback:firstVisible.map(MenuAnchor.init(icon:)) ?? handle)
                         continue
                     case nil:
                         if !reset { reset = true; attempted.removeAll(); resetDivider(); continue }
@@ -911,7 +964,7 @@ final class Manager: ObservableObject {
                 if !attempted.insert(id).inserted {
                     if left {
                         if let source = bypassSource(for:item, boundary:boundary,
-                                                     rows:bar + [handle], state:&bypass) {
+                                                     rows:bar + all.filter { $0.id == buttonID }, state:&bypass) {
                             attempted.remove(id)
                             guard await drag(source, beside:item, left:false, dividerID:dividerID) else {
                                 if token == generation { delayAfterMiss() }
@@ -922,7 +975,7 @@ final class Manager: ObservableObject {
                         }
                         if retrying.insert(id).inserted {
                             attempted.remove(id)
-                            guard await drag(item,beside:handle,left:true) else {
+                            guard await drag(item,beside:handle.item,left:handle.left) else {
                                 if token == generation { delayAfterMiss() }
                                 return
                             }
@@ -985,11 +1038,12 @@ final class Manager: ObservableObject {
             guard await waitForInput(token), checkAccess() else { return }
             let all = Item.bar()
             guard generation == token,
-                  let item = all.first(where: { $0.id == id && $0.pid == original.pid && $0.key == owner }),
-                  let handle = all.first(where: { $0.id == buttonID && $0.visible }) else { return }
+                  let item = all.first(where: { $0.id == id && $0.pid == original.pid && $0.key == owner }) else { return }
             let borrowed = folded && !item.visible
             if !item.visible {
-                guard !paused, await drag(item, beside:handle, left:true, automatic:false) else { return }
+                guard !paused, let wall = all.first(where: { $0.id == dividerID }),
+                      let handle = anchor(all, at: wall),
+                      await drag(item, beside:handle.item, left:handle.left, automatic:false) else { return }
             }
             if let target = await settled(item, visible:true, token:token) {
                 let before = target.openWindows()
@@ -1024,8 +1078,12 @@ final class Manager: ObservableObject {
             let rows = Item.bar()
             guard let live = rows.first(where:{ $0.id == item.id && $0.pid == item.pid && $0.key == item.key }) else { return nil }
             if live.visible == visible {
-                if visible, let handle = rows.first(where: { $0.id == buttonID }),
-                   live.reachable(beside: handle) { return live }
+                if visible {
+                    if let wall = rows.first(where: { $0.id == dividerID }) {
+                        if let handle = anchor(rows, at: wall), live.frame.minX >= wall.frame.maxX - 1,
+                           live.reachable(beside: handle) { return live }
+                    } else if !folded && live.reachable(beside: MenuAnchor(icon: live)) { return live }
+                }
                 if !visible, let boundary = rows.first(where:{ $0.id == dividerID }),
                    live.frame.maxX <= boundary.frame.minX { return live }
             }

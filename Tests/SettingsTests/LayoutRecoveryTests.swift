@@ -272,6 +272,66 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertNil(model.verifiedLayout)
     }
 
+    private func status(_ id: UInt32, x: CGFloat, y: CGFloat = 0, width: CGFloat = 38,
+                        visible: Bool = true, pid: pid_t = getpid()) -> Item {
+        Item(id: id, pid: pid, app: nil, frame: CGRect(x: x, y: y, width: width, height: 37), visible: visible)
+    }
+
+    func testSuiteAndBarZenUseOnlyTheRequestedIcon() throws {
+        let wall = status(1, x: -1993, width: 3040, visible: false)
+        let suite = status(2, x: 1047)
+        let own = status(3, x: 1085)
+        for (rows, id) in [([suite, own], own.id), ([own], own.id), ([suite], suite.id)] {
+            let anchor = try XCTUnwrap(MenuAnchor(rows: rows, iconID: id, boundary: wall))
+            XCTAssertEqual(anchor.item.id, id)
+            XCTAssertTrue(anchor.left)
+            XCTAssertEqual(anchor.reference, anchor.item.frame)
+        }
+        for stale in [status(2, x: 1047, visible: false), status(2, x: 1047, pid: getpid() + 1),
+                      status(2, x: 1047, y: 50), status(2, x: 800)] {
+            XCTAssertNil(MenuAnchor(rows: [stale, own], iconID: suite.id, boundary: wall))
+        }
+        XCTAssertNil(MenuAnchor(rows: [own], iconID: suite.id, boundary: wall))
+    }
+
+    func testBothIconsOffUseOnlyTheExistingDividerEdge() throws {
+        let wall = status(1, x: -1993, width: 3040, visible: false)
+        let neighbor = status(4, x: 1047)
+        let anchor = try XCTUnwrap(MenuAnchor(rows: [wall, neighbor], iconID: nil, boundary: wall))
+        XCTAssertEqual(anchor.item.id, wall.id)
+        XCTAssertFalse(anchor.left)
+        XCTAssertEqual(anchor.reference.minX, wall.frame.maxX)
+        let display = BarDisplay(frame: CGRect(x: 0, y: 0, width: 1520, height: 960),
+                                 right: CGRect(x: 840, y: 923, width: 680, height: 37), desktopTop: 960)
+        XCTAssertTrue(anchor.isOnDisplay(display, boundary: wall))
+        XCTAssertTrue(display.canOpen(status(5, x: 1009).frame, beside: anchor.reference))
+        XCTAssertFalse(display.canOpen(status(5, x: 810).frame, beside: anchor.reference))
+        let other = BarDisplay(frame: CGRect(x: 1520, y: 0, width: 1920, height: 960), right: nil, desktopTop: 960)
+        XCTAssertFalse(anchor.isOnDisplay(other, boundary: wall))
+        XCTAssertNil(MenuAnchor(rows: [], iconID: nil, boundary: status(1, x: 900, pid: getpid() + 1)))
+    }
+
+    @MainActor func testNoIdleSlotAfterPauseOrClearingHiddenSelection() throws {
+        let model = try fixture()
+        model.setIconVisible(false, image: nil)
+        XCTAssertNil(model.anchorItem)
+        XCTAssertEqual(model.buttonID, 0)
+        XCTAssertTrue(model.needsDivider)
+        model.recover()
+        XCTAssertFalse(model.needsDivider)
+        model.resume()
+        model.hidden = [:]
+        XCTAssertFalse(model.needsDivider)
+        model.busy = true
+        XCTAssertTrue(model.needsDivider)
+        model.busy = false
+        model.setIconVisible(true, image: nil)
+        XCTAssertFalse(model.needsDivider)
+        model.setIconVisible(false, image: nil)
+        model.recover(transientLayout: true)
+        XCTAssertFalse(model.needsDivider)
+    }
+
     @MainActor func testIconToggleDoesNotChangeHidingOrRecovery() throws {
         let model = try fixture()
         model.customLayout = true
