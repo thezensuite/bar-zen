@@ -7,12 +7,45 @@ import AppKit
 import SwiftUI
 import Carbon.HIToolbox
 
+// Optional host capability. The host and plugin can be updated in either order.
+// Standalone sessions and hosts predating this notification keep their button.
+@MainActor
+final class MenuIconPreference: NSObject {
+    static let request = Notification.Name("com.thezensuite.BarZen.menuIcon.v1")
+    private let center: NotificationCenter
+    private var update: ((Bool, NSStatusItem?) -> Void)?
+
+    init(center: NotificationCenter = .default) { self.center = center }
+
+    func start(standalone: Bool, update: @escaping (Bool, NSStatusItem?) -> Void) {
+        stop()
+        guard !standalone else { return }
+        self.update = update
+        center.addObserver(self, selector: #selector(receive), name: Self.request, object: nil)
+    }
+
+    func stop() {
+        center.removeObserver(self)
+        update = nil
+    }
+
+    @objc private func receive(_ note: Notification) {
+        guard let request = note.object as? NSMutableDictionary,
+              let visible = request["visible"] as? Bool, let update else { return }
+        update(visible, request["anchor"] as? NSStatusItem)
+        request["handled"] = true
+    }
+}
+
 @MainActor
 final class Controller: NSObject, ZenSession, NSWindowDelegate {
     let model: Manager
     let context: ZenModuleContext
     private var handler: ZenHotKeyHandler?
     private var active = false
+    private let iconPreference = MenuIconPreference()
+    private weak var suiteItem: NSStatusItem?
+    private var iconImage: NSImage?
     private var updateRestart = false
 
     init(context: ZenModuleContext) {
@@ -34,6 +67,17 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
         model.closePanel = { [weak self] in self?.dismiss() }
         ZenStatusMenu.configure(model.button, product: "BarZen", fallback: "menubar.rectangle",
                                 target: self, action: #selector(toggle))
+        iconImage = model.button.button?.image
+        iconPreference.start(standalone: context.standalone) { [weak self] visible, anchor in
+            guard let self else { return }
+            self.suiteItem = anchor
+            if self.model.showsIcon != visible {
+                self.model.setIconVisible(visible, image: self.iconImage)
+            }
+            if self.panel.isVisible, let view = self.panel.contentView {
+                self.place(view.fittingSize)
+            }
+        }
         model.showFailure = { [weak self] in
             guard let self, self.active, !self.model.editing, dragInputIsIdle() else { return }
             self.present()
@@ -69,6 +113,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector:#selector(willRestart),
                                                name:.SUUpdaterWillRestart, object:nil)
         model.refresh()
+        model.applySavedLayout()
         if !model.defaults.bool(forKey:"welcomed") || model.paused {
             model.defaults.set(true,forKey:"welcomed")
             present()
@@ -121,6 +166,8 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
 
     func stop() async {
         active = false
+        iconPreference.stop()
+        suiteItem = nil
         timer?.invalidate()
         timer = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -138,6 +185,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
     }
 
     @objc func toggle() {
+        guard model.showsIcon else { return }
         if ZenStatusMenu.isSecondaryClick(NSApp.currentEvent) {
             dismiss()
             let menu = NSMenu()
@@ -180,11 +228,13 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
 
     func place(_ size:CGSize) {
         guard active else { return }
-        guard let button = model.button.button, let window = button.window,
-              let screen = window.screen ?? NSScreen.main else { return }
+        let window = model.showsIcon ? model.button.button?.window : suiteItem?.button?.window
+        guard let screen = window?.screen ?? NSScreen.main else { return }
         let rect = screen.visibleFrame
-        let anchor = model.supported ? Item.bar().first { $0.id == model.buttonID && $0.visible }?.point.x : nil
-        let x = min(max(rect.minX+6,(anchor ?? window.frame.midX)-size.width/2),rect.maxX-size.width-6)
+        let live = model.supported && model.showsIcon
+            ? Item.bar().first { $0.id == model.buttonID && $0.visible }?.point.x : nil
+        let anchor = live ?? window?.frame.midX ?? rect.maxX
+        let x = min(max(rect.minX+6,anchor-size.width/2),rect.maxX-size.width-6)
         panel.setFrame(CGRect(x:floor(x),y:rect.maxY-ceil(size.height)-6,width:size.width,height:ceil(size.height)),display:true)
     }
     func present() {
@@ -201,7 +251,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { [weak self,weak host] in
             if let host { self?.place(host.fittingSize) }
         }
-        model.button.button?.highlight(true)
+        if model.showsIcon { model.button.button?.highlight(true) }
         click = NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown]) { [weak self] event in
             if event.cgEvent?.getIntegerValueField(.eventSourceUserData) != 0x425A454E { self?.dismiss() }
         }

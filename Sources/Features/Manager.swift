@@ -52,7 +52,13 @@ final class Manager: ObservableObject {
     var customLayout = false
     @Published var failedOwners = [UInt32: String]()
     var skipped: Set<UInt32> { Set(failedOwners.keys) }
-    private var deferredLayout = false
+    enum LayoutDelay {
+        case input, placement
+    }
+    @Published private(set) var layoutDelay: LayoutDelay?
+    private var deferredLayout: Bool { layoutDelay != nil }
+    private var inputWakeup: Task<Void, Never>?
+    var automaticInputReady: () -> Bool = { dragInputIsIdle(automatic:true) }
     private var retryAfter: TimeInterval?
     private var hiddenRetry = HiddenRetry()
     private var resumingGroup = false
@@ -99,6 +105,27 @@ final class Manager: ObservableObject {
         absentAtLaunch?.subtract(owners)
     }
     @Published var emergencyAvailable = true
+    private(set) var showsIcon = true
+
+    // The window is also the protected landing point for borrowed menus and
+    // recovery drags. Keep its ID and autosave position, just like the divider.
+    func setIconVisible(_ visible: Bool, image: NSImage?) {
+        guard showsIcon != visible else { return }
+        showsIcon = visible
+        guard !services.isPreview else { return }
+        if let control = button.button { configureIcon(control, image: image) }
+        button.length = showsIcon ? NSStatusItem.squareLength : 1
+        refresh()
+    }
+
+    func configureIcon(_ control: NSButton, image: NSImage?) {
+        control.highlight(false)
+        control.image = showsIcon ? image : nil
+        control.isEnabled = showsIcon
+        control.setAccessibilityElement(showsIcon)
+        control.toolTip = showsIcon ? (message ?? "BarZen") : nil
+    }
+
     var buttonID: UInt32 { UInt32(clamping: button.button?.window?.windowNumber ?? 0) }
     var dividerID: UInt32 { UInt32(clamping: divider.button?.window?.windowNumber ?? 0) }
     private let os: ZenOSVersion
@@ -167,6 +194,7 @@ final class Manager: ObservableObject {
     /// Keep the divider alive until all asynchronous work has completed.
     func shutdown(restarting: Bool = false) async {
         let keepGroup = canKeepGroupOnExit(restarting:restarting)
+        clearLayoutDelay()
         generation += 1
         for job in Array(pending.values) { await job.value }
         if supported {
@@ -223,7 +251,7 @@ final class Manager: ObservableObject {
         if !access {
             recover()
         } else if !paused {
-            deferredLayout = true
+            delayLayout(.input)
         }
         return access
     }
@@ -242,7 +270,7 @@ final class Manager: ObservableObject {
         observeOwners(Set(groups.keys))
         let dormant = BundleMigration.dormantAliases(hidden: hidden, live: Set(groups.keys))
         var ids = Set(groups.keys).union(hidden.keys).subtracting(dormant.keys)
-        ids.insert(handleKey)
+        if showsIcon { ids.insert(handleKey) }
         let live = rows.compactMap { $0.id == buttonID ? handleKey : $0.key }
         // Keep hidden tiles independent of the order macOS happens to move them.
         let saved = customLayout ? order : order.filter { hidden[$0] != nil }
@@ -370,6 +398,7 @@ final class Manager: ObservableObject {
 
     func screenChanged() {
         guard checkAccess(), canManage, !paused else { return }
+        clearLayoutDelay()
         generation += 1
         let token = generation
         busy = true
@@ -390,7 +419,7 @@ final class Manager: ObservableObject {
     func ordering(_ rows:[Item]) -> LayoutMove? {
         guard customLayout else { return nil }
         let visible = rows.filter { item in
-            if item.id == buttonID { return true }
+            if item.id == buttonID { return showsIcon }
             guard let key = item.key else { return false }
             return hidden[key] == nil && failedOwners[item.id] == nil
         }
@@ -408,7 +437,7 @@ final class Manager: ObservableObject {
             if dragInputIsIdle(automatic:!activeMenu) { return true }
             try? await Task.sleep(for:.milliseconds(100))
         }
-        if token == generation && !paused { deferredLayout = true }
+        if token == generation && !paused { delayLayout(.input) }
         return false
     }
 
@@ -429,7 +458,7 @@ final class Manager: ObservableObject {
                 try? await Task.sleep(for:.milliseconds(260))
             } else {
                 guard generation == token, checkAccess() else { return }
-                if !dragInputIsIdle(automatic:true) { deferredLayout = true; return }
+                if !dragInputIsIdle(automatic:true) { delayLayout(.input); return }
                 skip(source)
             }
         }
@@ -494,9 +523,9 @@ final class Manager: ObservableObject {
         // loss must always cancel any pending automatic resumption.
         if transientLayout { layoutRecovery.interrupted() }
         else { layoutRecovery = LayoutRecovery() }
+        clearLayoutDelay()
         generation += 1
         retryAfter = nil
-        deferredLayout = false
         paused = true
         defaults.set(!layoutRecovery.waiting, forKey:"paused")
         activeMenu = false
@@ -506,7 +535,7 @@ final class Manager: ObservableObject {
         menuFailure = nil
         clearFailures()
         guard !services.isPreview else { finished?(); return }
-        button.button?.toolTip = reason ?? "BarZen · Hiding paused"
+        if showsIcon { button.button?.toolTip = reason ?? "BarZen · Hiding paused" }
         guard !origins.isEmpty, canManage, readAccess() else { finished?(); return }
         busy = true
         let token = generation
@@ -544,6 +573,50 @@ final class Manager: ObservableObject {
         apply()
     }
 
+    func applySavedLayout() {
+        guard canManage, !paused, !hidden.isEmpty || customLayout else { return }
+        if automaticInputReady() { apply(keepFolded:true) }
+        else { delayLayout(.input) }
+    }
+
+    private func clearLayoutDelay() {
+        inputWakeup?.cancel()
+        inputWakeup = nil
+        if layoutDelay != nil { layoutDelay = nil }
+    }
+
+    private func delayAfterMiss() {
+        // A changed window or an unavailable relay needs the normal backoff.
+        delayLayout(automaticInputReady() ? .placement : .input)
+    }
+
+    private func delayLayout(_ reason: LayoutDelay) {
+        clearLayoutDelay()
+        layoutDelay = reason
+        guard reason == .input else { return }
+        // Sample only input, never the window inventory. Fall back to the
+        // existing two-second tick during prolonged activity.
+        inputWakeup = Task { [weak self] in
+            for _ in 0..<50 {
+                do { try await Task.sleep(for:.milliseconds(100)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                if self.resumePendingLayout() { return }
+            }
+        }
+    }
+
+    @discardableResult
+    func resumePendingLayout(manual: Bool = false) -> Bool {
+        guard deferredLayout, !busy, !activeMenu, !paused, canManage, retryAfter == nil else { return false }
+        guard automaticInputReady() else {
+            if manual { delayLayout(.input) }
+            return false
+        }
+        guard checkAccess() else { return false }
+        apply(keepFolded:true)
+        return true
+    }
+
     func tick() {
         guard supported else { return }
         let previous = trusted
@@ -551,7 +624,7 @@ final class Manager: ObservableObject {
         if previous != trusted { refresh() }
         guard !services.isPreview, !busy, !activeMenu else { hiddenRetry.next([]); return }
         if !paused && canManage {
-            guard dragInputIsIdle(automatic:true) else { hiddenRetry.next([]); return }
+            guard automaticInputReady() else { hiddenRetry.next([]); return }
             if let deadline = retryAfter, ProcessInfo.processInfo.systemUptime < deadline { return }
             if deferredLayout || retryAfter != nil {
                 apply(keepFolded:true)
@@ -627,9 +700,9 @@ final class Manager: ObservableObject {
     private func apply(keepFolded:Bool = false) {
         guard checkAccess(), !busy, !activeMenu else { return }
         guard canManage, !paused else { expand(); return }
+        clearLayoutDelay()
         guard !services.isPreview else { return }
         retryAfter = nil
-        deferredLayout = false
         // Explicit edits and resume grant a fresh attempt. A targeted retry
         // or unrelated launch must leave other failures alone.
         if !keepFolded { clearFailures() }
@@ -641,7 +714,7 @@ final class Manager: ObservableObject {
         }
         busy = true
         message = nil
-        button.button?.toolTip = "BarZen"
+        if showsIcon { button.button?.toolTip = "BarZen" }
         let token = generation
         // A new icon or a display notification shouldn't briefly reveal all
         // hidden apps. Reconcile in place unless the user edited the layout.
@@ -732,7 +805,9 @@ final class Manager: ObservableObject {
                     resetDivider()
                     continue
                 }
-                recover("Hold ⌘ and drag BarZen closer to the clock, then resume.", transientLayout:true); return
+                let hint = showsIcon ? "Hold ⌘ and drag BarZen closer to the clock, then resume."
+                    : "Turn on the BarZen icon in Zen Suite → Menu Bar, then ⌘-drag it closer to the clock and resume."
+                recover(hint, transientLayout:true); return
             }
             let bar = placementRows(all, boundary:boundary)
             let slots = bar.map { Slot($0.id, $0.key, left:$0.frame.midX < boundary.frame.minX) }
@@ -784,10 +859,10 @@ final class Manager: ObservableObject {
                     let rows = placementRows(after, boundary:wall) + after.filter { $0.id == buttonID }
                     guard let source = bypassSource(for:target, boundary:wall, rows:rows,
                                                     state:&foldedBypass) else { break }
-                    guard dragInputIsIdle(automatic:true) else { deferredLayout = true; return }
+                    guard dragInputIsIdle(automatic:true) else { delayLayout(.input); return }
                     remember(target, owner:owner, in:after)
                     guard await drag(source, beside:target, left:false, dividerID:dividerID) else {
-                        if token == generation { deferredLayout = true }
+                        if token == generation { delayAfterMiss() }
                         return
                     }
                 }
@@ -839,7 +914,7 @@ final class Manager: ObservableObject {
                                                      rows:bar + [handle], state:&bypass) {
                             attempted.remove(id)
                             guard await drag(source, beside:item, left:false, dividerID:dividerID) else {
-                                if token == generation { deferredLayout = true }
+                                if token == generation { delayAfterMiss() }
                                 return
                             }
                             try? await Task.sleep(for:.milliseconds(280))
@@ -848,7 +923,7 @@ final class Manager: ObservableObject {
                         if retrying.insert(id).inserted {
                             attempted.remove(id)
                             guard await drag(item,beside:handle,left:true) else {
-                                if token == generation { deferredLayout = true }
+                                if token == generation { delayAfterMiss() }
                                 return
                             }
                             try? await Task.sleep(for:.milliseconds(280))
@@ -877,7 +952,7 @@ final class Manager: ObservableObject {
                 if !moved && generation == token {
                     // No event was sent. The owner did not refuse a move.
                     guard checkAccess() else { return }
-                    deferredLayout = true
+                    delayAfterMiss()
                     return
                 }
             }

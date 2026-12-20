@@ -96,6 +96,22 @@ final class PlacementStabilityTests: XCTestCase {
         XCTAssertFalse(canStartDrag(buttonsDown:false, modifiersDown:true, idle:5, automatic:true))
     }
 
+    func testOrdinaryInputAllowsShortBreaksButNeverOverridesGestureSafety() {
+        func ready(_ quiet: Double, gestures: Double = 1, button: Bool = false,
+                   modifier: Bool = false, automatic: Bool = true) -> Bool {
+            canStartDrag(buttonsDown:button, modifiersDown:modifier, idle:gestures,
+                         automatic:automatic, motionAndTypingIdle:quiet)
+        }
+        XCTAssertFalse(ready(0.19))
+        XCTAssertTrue(ready(0.2))
+        XCTAssertTrue(ready(0.3))
+        XCTAssertFalse(ready(0.5, gestures:0.79))
+        XCTAssertFalse(ready(1, button:true))
+        XCTAssertFalse(ready(1, modifier:true))
+        XCTAssertFalse(ready(0.1, automatic:false))
+        XCTAssertTrue(ready(0.2, gestures:0.2, automatic:false))
+    }
+
     private func markers() throws -> (DragRelay.Marker, DragRelay.Marker) {
         let source = try XCTUnwrap(CGEventSource(stateID: .privateState))
         func marker(_ type: CGEventType) throws -> DragRelay.Marker {

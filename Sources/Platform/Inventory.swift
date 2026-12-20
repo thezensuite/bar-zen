@@ -6,15 +6,15 @@ import Policy
 func dragInputIsIdle(automatic: Bool = false) -> Bool {
     let keys: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]
     let modifiers = CGEventSource.flagsState(.combinedSessionState).intersection(keys)
-    let events: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged,
-                                 .otherMouseDragged, .scrollWheel, .keyDown, .keyUp, .flagsChanged,
-                                 .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
-                                 .otherMouseDown, .otherMouseUp]
-    let idle = events.map {
-        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType:$0)
-    }.min() ?? 0
+    func idle(_ events: [CGEventType]) -> TimeInterval {
+        events.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType:$0) }.min() ?? 0
+    }
+    let gestures = idle([.leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                         .scrollWheel, .flagsChanged, .leftMouseDown, .leftMouseUp,
+                         .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp])
     return canStartDrag(buttonsDown:NSEvent.pressedMouseButtons != 0,
-                        modifiersDown:!modifiers.isEmpty, idle:idle, automatic:automatic)
+                        modifiersDown:!modifiers.isEmpty, idle:gestures, automatic:automatic,
+                        motionAndTypingIdle:idle([.mouseMoved, .keyDown, .keyUp]))
 }
 
 struct Item {
