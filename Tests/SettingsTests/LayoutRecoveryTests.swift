@@ -272,6 +272,39 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertNil(model.verifiedLayout)
     }
 
+    @MainActor func testIconToggleDoesNotChangeHidingOrRecovery() throws {
+        let model = try fixture()
+        model.customLayout = true
+        model.order.append(model.handleKey)
+        let original = model.currentLayout
+        let control = NSButton(frame:.zero)
+        let icon = try XCTUnwrap(NSImage(systemSymbolName:"menubar.rectangle", accessibilityDescription:nil))
+        model.configureIcon(control, image:icon)
+        XCTAssertTrue(model.showsIcon)
+        XCTAssertNotNil(control.image)
+        model.setIconVisible(false, image:icon)
+        model.configureIcon(control, image:icon)
+        XCTAssertNil(control.image)
+        XCTAssertFalse(control.isEnabled)
+        XCTAssertFalse(control.isAccessibilityElement())
+        XCTAssertNil(control.toolTip)
+        XCTAssertFalse(model.showsIcon)
+        XCTAssertEqual(model.currentLayout, original)
+        XCTAssertTrue(model.folded)
+        XCTAssertFalse(model.paused)
+        model.recover()
+        XCTAssertTrue(model.paused)
+        XCTAssertFalse(model.showsIcon)
+        model.setIconVisible(true, image:icon)
+        model.configureIcon(control, image:icon)
+        XCTAssertNotNil(control.image)
+        XCTAssertTrue(control.isEnabled)
+        XCTAssertTrue(control.isAccessibilityElement())
+        XCTAssertTrue(model.showsIcon)
+        XCTAssertTrue(model.paused)
+        XCTAssertEqual(model.currentLayout, original)
+    }
+
     @MainActor func testLaunchWakesBeforeNormalTickOnlyWhenSafe() async throws {
         let model = try fixture()
         var ready = false

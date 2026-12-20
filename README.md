@@ -110,5 +110,6 @@ The BarZen executable and an embedding host use the same BarModule library produ
 Import BarModule and ZenModule, then register BarModule() with ZenModuleHost.
 Registration is inert. Start shared services once in the host, enable the module explicitly,
 and await disable or shutdown before discarding it. Embedded settings use an isolated domain.
+In Zen Suite, open BarZen from the main panel or enable **BarZen** under **Menu Bar → Extra icons for enabled apps**. The shortcut defaults to off on compatible hosts. A one-point, disabled position marker keeps hidden menus and emergency recovery available without a second icon. Control-Option-Command-H still pauses hiding. Older hosts and the standalone app keep the BarZen button.
 The standalone launcher retains the existing app identity, updater and settings.
 Use the full ZenKit revision in Package.swift across all feature dependencies until the module API is tagged.

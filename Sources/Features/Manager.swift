@@ -105,6 +105,27 @@ final class Manager: ObservableObject {
         absentAtLaunch?.subtract(owners)
     }
     @Published var emergencyAvailable = true
+    private(set) var showsIcon = true
+
+    // The window is also the protected landing point for borrowed menus and
+    // recovery drags. Keep its ID and autosave position, just like the divider.
+    func setIconVisible(_ visible: Bool, image: NSImage?) {
+        guard showsIcon != visible else { return }
+        showsIcon = visible
+        guard !services.isPreview else { return }
+        if let control = button.button { configureIcon(control, image: image) }
+        button.length = showsIcon ? NSStatusItem.squareLength : 1
+        refresh()
+    }
+
+    func configureIcon(_ control: NSButton, image: NSImage?) {
+        control.highlight(false)
+        control.image = showsIcon ? image : nil
+        control.isEnabled = showsIcon
+        control.setAccessibilityElement(showsIcon)
+        control.toolTip = showsIcon ? (message ?? "BarZen") : nil
+    }
+
     var buttonID: UInt32 { UInt32(clamping: button.button?.window?.windowNumber ?? 0) }
     var dividerID: UInt32 { UInt32(clamping: divider.button?.window?.windowNumber ?? 0) }
     private let os: ZenOSVersion
@@ -249,7 +270,7 @@ final class Manager: ObservableObject {
         observeOwners(Set(groups.keys))
         let dormant = BundleMigration.dormantAliases(hidden: hidden, live: Set(groups.keys))
         var ids = Set(groups.keys).union(hidden.keys).subtracting(dormant.keys)
-        ids.insert(handleKey)
+        if showsIcon { ids.insert(handleKey) }
         let live = rows.compactMap { $0.id == buttonID ? handleKey : $0.key }
         // Keep hidden tiles independent of the order macOS happens to move them.
         let saved = customLayout ? order : order.filter { hidden[$0] != nil }
@@ -398,7 +419,7 @@ final class Manager: ObservableObject {
     func ordering(_ rows:[Item]) -> LayoutMove? {
         guard customLayout else { return nil }
         let visible = rows.filter { item in
-            if item.id == buttonID { return true }
+            if item.id == buttonID { return showsIcon }
             guard let key = item.key else { return false }
             return hidden[key] == nil && failedOwners[item.id] == nil
         }
@@ -514,7 +535,7 @@ final class Manager: ObservableObject {
         menuFailure = nil
         clearFailures()
         guard !services.isPreview else { finished?(); return }
-        button.button?.toolTip = reason ?? "BarZen · Hiding paused"
+        if showsIcon { button.button?.toolTip = reason ?? "BarZen · Hiding paused" }
         guard !origins.isEmpty, canManage, readAccess() else { finished?(); return }
         busy = true
         let token = generation
@@ -693,7 +714,7 @@ final class Manager: ObservableObject {
         }
         busy = true
         message = nil
-        button.button?.toolTip = "BarZen"
+        if showsIcon { button.button?.toolTip = "BarZen" }
         let token = generation
         // A new icon or a display notification shouldn't briefly reveal all
         // hidden apps. Reconcile in place unless the user edited the layout.
@@ -784,7 +805,9 @@ final class Manager: ObservableObject {
                     resetDivider()
                     continue
                 }
-                recover("Hold ⌘ and drag BarZen closer to the clock, then resume.", transientLayout:true); return
+                let hint = showsIcon ? "Hold ⌘ and drag BarZen closer to the clock, then resume."
+                    : "Turn on the BarZen icon in Zen Suite → Menu Bar, then ⌘-drag it closer to the clock and resume."
+                recover(hint, transientLayout:true); return
             }
             let bar = placementRows(all, boundary:boundary)
             let slots = bar.map { Slot($0.id, $0.key, left:$0.frame.midX < boundary.frame.minX) }
