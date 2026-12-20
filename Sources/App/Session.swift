@@ -44,7 +44,6 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
     private var handler: ZenHotKeyHandler?
     private var active = false
     private let iconPreference = MenuIconPreference()
-    private weak var suiteItem: NSStatusItem?
     private var iconImage: NSImage?
     private var updateRestart = false
 
@@ -70,10 +69,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
         iconImage = model.button.button?.image
         iconPreference.start(standalone: context.standalone) { [weak self] visible, anchor in
             guard let self else { return }
-            self.suiteItem = anchor
-            if self.model.showsIcon != visible {
-                self.model.setIconVisible(visible, image: self.iconImage)
-            }
+            self.model.setIconVisible(visible, image: self.iconImage, suite: anchor)
             if self.panel.isVisible, let view = self.panel.contentView {
                 self.place(view.fittingSize)
             }
@@ -167,7 +163,6 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
     func stop() async {
         active = false
         iconPreference.stop()
-        suiteItem = nil
         timer?.invalidate()
         timer = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -228,7 +223,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
 
     func place(_ size:CGSize) {
         guard active else { return }
-        let window = model.showsIcon ? model.button.button?.window : suiteItem?.button?.window
+        let window = model.anchorItem?.button?.window
         guard let screen = window?.screen ?? NSScreen.main else { return }
         let rect = screen.visibleFrame
         let live = model.supported && model.showsIcon

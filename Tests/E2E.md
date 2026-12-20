@@ -173,7 +173,8 @@ Use a disposable profile with two authorized builds on a local Sparkle test feed
 
 1. On an authorized test Mac with compatible host and plugin builds, record the initial settings and use the two probes from BZ-005. Start with no BarZen shortcut preference. Add BarZen in the Suite. Verify no BarZen icon, clickable shortcut or BarZen layout tile. Hide the checkmark and keep the diamond visible.
 2. Use the Zen Suite panel to open BarZen. Open the hidden checkmark menu and dismiss it. Within ten seconds the checkmark should return to hiding. Enable the extra icon in Menu Bar. Verify one clickable BarZen icon, unchanged hidden selection and a working panel. Restart and verify the choice survives. Disable the extra icon and repeat the menu test.
-3. Hide the Suite icon too. Use Control-Option-Command-H to recover the checkmark and reopen settings from Spotlight. Restore both icon preferences, probe positions and pause state. Stop the plugin before checking that standalone BarZen still has its button. Mark unavailable builds or permissions BLOCKED.
+3. With only the Suite icon visible, check that no blank slot remains and the borrowed checkmark appears next to Zen Suite. Hide the Suite icon too. Verify the two neighboring icons close the gap, no empty shortcut window remains, and the diamond stays visible. Reopen from Spotlight, borrow the checkmark, dismiss it and verify it folds again.
+4. Use Control-Option-Command-H to recover the checkmark. Check for blank slots while paused, after resuming and after unhiding the last probe. Toggle only the Suite icon while the BarZen shortcut stays off, then test the BarZen shortcut alone. Verify the panel, borrowed menu and emergency recovery in each state. Restore both icon preferences, probe positions and pause state. Stop the plugin before checking that standalone BarZen still has its button. Mark unavailable builds or permissions BLOCKED.
 
 ## 5. Clean up
 

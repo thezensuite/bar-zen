@@ -158,13 +158,51 @@ extension Item {
     }
 }
 
+// An icon receives a borrowed menu on its left. With both icons turned
+// off, use the right edge of the existing divider. Its center is offscreen.
+struct MenuAnchor {
+    let item: Item
+    let left: Bool
+
+    init(icon: Item) {
+        item = icon
+        left = true
+    }
+
+    init?(rows: [Item], iconID: CGWindowID?, boundary: Item) {
+        guard boundary.pid == getpid(), !boundary.frame.isEmpty else { return nil }
+        if let iconID {
+            guard let icon = rows.first(where: { $0.id == iconID && $0.pid == getpid() && $0.visible }),
+                  abs(icon.point.y - boundary.point.y) < 5,
+                  icon.frame.minX >= boundary.frame.maxX - 1 else { return nil }
+            item = icon
+            left = true
+        } else {
+            item = boundary
+            left = false
+        }
+    }
+
+    // The folded window may extend across multiple displays. Validate its
+    // landing edge instead of accepting a stale or adjacent screen's window.
+    func isOnDisplay(_ display: BarDisplay, boundary: Item) -> Bool {
+        let edge = CGPoint(x: boundary.frame.maxX, y: boundary.point.y)
+        return display.bounds.contains(edge) && display.bounds.contains(CGPoint(x: reference.midX, y: reference.midY))
+    }
+
+    var reference: CGRect {
+        left ? item.frame : CGRect(x: item.frame.maxX, y: item.frame.minY, width: 1, height: item.frame.height)
+    }
+}
+
 extension Item {
     @MainActor
-    func reachable(beside handle: Item) -> Bool {
-        guard visible, handle.visible, let top = NSScreen.screens.first?.frame.maxY else { return false }
+    func reachable(beside handle: MenuAnchor) -> Bool {
+        guard visible, !handle.left || handle.item.visible,
+              let top = NSScreen.screens.first?.frame.maxY else { return false }
         return NSScreen.screens.contains { screen in
             BarDisplay(frame: screen.frame, right: screen.auxiliaryTopRightArea, desktopTop: top)
-                .canOpen(frame, beside: handle.frame)
+                .canOpen(frame, beside: handle.reference)
         }
     }
 }
