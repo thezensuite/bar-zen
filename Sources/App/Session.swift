@@ -69,6 +69,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector:#selector(willRestart),
                                                name:.SUUpdaterWillRestart, object:nil)
         model.refresh()
+        model.applySavedLayout()
         if !model.defaults.bool(forKey:"welcomed") || model.paused {
             model.defaults.set(true,forKey:"welcomed")
             present()

@@ -272,6 +272,82 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertNil(model.verifiedLayout)
     }
 
+    @MainActor func testLaunchWakesBeforeNormalTickOnlyWhenSafe() async throws {
+        let model = try fixture()
+        var ready = false
+        model.automaticInputReady = { ready }
+        model.applySavedLayout()
+        XCTAssertEqual(model.layoutDelay, .input)
+        XCTAssertFalse(model.resumePendingLayout(manual:true))
+        ready = true
+        model.activeMenu = true
+        XCTAssertFalse(model.resumePendingLayout())
+        model.activeMenu = false
+        model.busy = true
+        XCTAssertFalse(model.resumePendingLayout())
+        model.busy = false
+        for _ in 0..<20 where model.layoutDelay != nil {
+            try await Task.sleep(for:.milliseconds(50))
+        }
+        XCTAssertNil(model.layoutDelay)
+        XCTAssertFalse(model.resumePendingLayout())
+        XCTAssertTrue(model.folded)
+    }
+
+    @MainActor func testLaunchSkipsEmptyPausedAndUntrustedLayouts() throws {
+        let model = try fixture()
+        model.automaticInputReady = { false }
+        model.paused = true
+        model.applySavedLayout()
+        XCTAssertNil(model.layoutDelay)
+        model.paused = false
+        model.trusted = false
+        model.applySavedLayout()
+        XCTAssertNil(model.layoutDelay)
+        model.trusted = true
+        model.hidden = [:]
+        model.applySavedLayout()
+        XCTAssertNil(model.layoutDelay)
+        model.customLayout = true
+        model.applySavedLayout()
+        XCTAssertEqual(model.layoutDelay, .input)
+        model.recover()
+        XCTAssertNil(model.layoutDelay)
+        XCTAssertFalse(model.resumePendingLayout(manual:true))
+    }
+
+    @MainActor func testPendingLayoutRechecksPermissionAndPreservesChoices() throws {
+        let model = try fixture()
+        let original = model.currentLayout
+        model.automaticInputReady = { false }
+        model.applySavedLayout()
+        model.readAccess = { false }
+        model.automaticInputReady = { true }
+        XCTAssertFalse(model.resumePendingLayout(manual:true))
+        XCTAssertNil(model.layoutDelay)
+        XCTAssertTrue(model.paused)
+        XCTAssertEqual(model.currentLayout, original)
+    }
+
+    @MainActor func testWaitingLayoutFeedbackFitsInBothAppearances() throws {
+        let model = try fixture()
+        model.automaticInputReady = { false }
+        model.applySavedLayout()
+        defer { model.recover() }
+        for dark in [false, true] {
+            let panel = try ZenSnapshot.render(Dashboard(model: model, openSettings: {}), dark: dark)
+            let layout = try ZenSnapshot.render(BarSettings(model: model), dark: dark)
+            XCTAssertEqual(try XCTUnwrap(NSBitmapImageRep(data: panel)).pixelsWide, 652)
+            XCTAssertEqual(try XCTUnwrap(NSBitmapImageRep(data: layout)).pixelsHigh, 1104)
+            if let output = ProcessInfo.processInfo.environment["BARZEN_PREVIEW_OUTPUT"] {
+                let path = URL(fileURLWithPath: output)
+                let mode = dark ? "dark" : "light"
+                try panel.write(to: path.appendingPathComponent("waiting-panel-\(mode).png"))
+                try layout.write(to: path.appendingPathComponent("waiting-layout-\(mode).png"))
+            }
+        }
+    }
+
     @MainActor func testFailureFeedbackFitsInBothAppearances() throws {
         let model = try fixture()
         model.rememberVerified(slots, visible: [4], ordered: true)

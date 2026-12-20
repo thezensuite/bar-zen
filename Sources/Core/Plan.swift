@@ -228,6 +228,8 @@ public struct ArrivalCheck {
 }
 
 public func canStartDrag(buttonsDown: Bool, modifiersDown: Bool, idle: TimeInterval,
-                         automatic: Bool = false) -> Bool {
-    !buttonsDown && !modifiersDown && idle >= (automatic ? 0.8 : 0.2)
+                         automatic: Bool = false, motionAndTypingIdle: TimeInterval = .infinity) -> Bool {
+    // Allow a short break in ordinary typing or pointer movement. Clicks,
+    // scrolling, drags and modifier transitions keep the longer safety margin.
+    !buttonsDown && !modifiersDown && idle >= (automatic ? 0.8 : 0.2) && motionAndTypingIdle >= 0.2
 }

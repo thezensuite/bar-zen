@@ -71,6 +71,7 @@ Left-click the status icon and confirm the hidden icon grid opens. Press Escape 
 | BZ-013 | Smoke | Type to find a hidden icon | [Panel search](SettingsTests/PanelSearchTests.swift) |
 | BZ-014 | Full | Update a folded group and protect pointer input | [Placement](SettingsTests/PlacementStabilityTests.swift) |
 | BZ-015 | Full | Hide and reorder with a stationary pointer | [Relay](SettingsTests/PlacementStabilityTests.swift), [Sampler](Live/Pointer.swift) |
+| BZ-016 | Smoke | Resume a saved layout after input | [Launch](SettingsTests/LayoutRecoveryTests.swift), [Input](SettingsTests/PlacementStabilityTests.swift) |
 
 ## 4. Run the cases
 
@@ -160,6 +161,12 @@ Use a disposable profile with two authorized builds on a local Sparkle test feed
 2. Run `swift Tests/Live/Pointer.swift` for each action. During its five-second window, hide the checkmark, then in a separate run reveal it. Repeat for a reorder and its inverse. Confirm each actual window changes sides or order during its sample interval. An unchanged layout is not a pass.
 3. Require zero samples away from the starting position, including transient jumps. Investigate unexpected input, clicks, cursor disappearance or stuck buttons. Repeat any run interrupted by physical input. Repeat on a second display when available.
 4. Interrupt placement before the press with a held modifier. Verify the new move waits. Release the modifier and confirm completion. Restore both probes to their original positions.
+
+### BZ-016 · Resume a saved layout after input
+
+1. Use an authorized test Mac with the two probes from BZ-005. Record the starting layout. Hide only the checkmark and verify the diamond stays visible. Test the standalone app and the Zen Suite plugin separately, recording the loaded version and starting with the other copy stopped. Mark missing builds BLOCKED.
+2. Start the configured app or enable its plugin while holding Shift. Keep it down for three seconds. Confirm the panel or Layout shows **Waiting for a break in input…**. Select **Retry** while holding Shift. No icon should move. Release Shift and leave the pointer still. Record the time until **Applying layout…** or the first move, then verify the checkmark hides within ten seconds and the diamond remains visible. A pointer jump, unexpected click or failure to complete is a failure.
+3. Repeat with continuous typing in a disposable blank document, then with pointer motion over a blank area. Verify no new move during continuous input and successful hiding after stopping. Discard the document. Repeat with a pause during the wait. Verify no movement for five seconds after releasing input until **Resume Hiding**. Disable the plugin during a wait and verify no late attempt. Restore the original configuration and both probes. Record interruptions separately and rerun interrupted cases.
 
 ## 5. Clean up
 
