@@ -431,8 +431,17 @@ final class Manager: ObservableObject {
         setHidden(tile, hide)
         refresh()
         if menuFailure?.owner == tile.id { menuFailure = nil }
-        guard !paused, !services.isPreview, !(wasHidden && hide) else { return }
-        if !wasHidden && !hide {
+        guard !paused else { return }
+        if hide {
+            // Reordering hidden tiles only changes the panel. New selections
+            // use the same folded reconciliation as an arriving status item.
+            guard !wasHidden else { return }
+            failedOwners = failedOwners.filter { $0.value != tile.id }
+            applySavedLayout()
+            return
+        }
+        guard !services.isPreview else { return }
+        if !wasHidden {
             // A visible-only sort does not need to flash the hidden icons.
             busy = true
             failedOwners = failedOwners.filter { $0.value != tile.id }
@@ -792,8 +801,8 @@ final class Manager: ObservableObject {
         message = nil
         if showsIcon { button.button?.toolTip = "BarZen" }
         let token = generation
-        // A new icon or a display notification shouldn't briefly reveal all
-        // hidden apps. Reconcile in place unless the user edited the layout.
+        // Hiding another icon never needs to expose the existing group.
+        // Revealing an icon or restoring a layout can still require expansion.
         if !keepFolded || !folded { expand() }
         schedule { [self] in
             await arrange(token)
