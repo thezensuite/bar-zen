@@ -1,5 +1,12 @@
 # Releasing from protected main
 
+Product changes on protected main request a patch rehearsal automatically.
+The dispatcher cannot publish. Inspect the separate signing run and record
+its ID. Documentation, test and workflow changes alone do not trigger signing.
+For manual recovery, check existing runs and Apple submissions first. Use
+the explicit **publish** operation only after approving the verified bytes
+for the current main commit. Never rerun signing to repair a website delay.
+
 ## One-time setup
 
 1. Require a PR, resolved conversations and the three existing GitHub Actions matrix checks on main, including for administrators. Disable force pushes, deletion and direct pushes. For a solo maintainer zero external approvals allows merging your own PR. Require independent review if other people gain write access.
