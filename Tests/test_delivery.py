@@ -246,7 +246,8 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(draft, [{"runner": "macos-15", "major": 15}])
         self.assertEqual({entry["runner"] for entry in full}, reuse.RUNNERS)
         self.assertEqual([(entry["runner"], entry["major"]) for entry in full],
-                         [("macos-15", 15), ("macos-26", 26), ("xcode-27", 27)])
+                         [("macos-15", 15), ("macos-15-intel", 15), ("macos-26", 26),
+                          ("macos-26-intel", 26), ("xcode-27", 27)])
         self.assertIn("github.event_name == 'pull_request' && github.event.pull_request.draft == true &&", build)
         self.assertIn("types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]", build)
         self.assertIn("name: test (${{ matrix.runner }}, ${{ matrix.major }})", build)

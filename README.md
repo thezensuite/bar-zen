@@ -113,3 +113,9 @@ and await disable or shutdown before discarding it. Embedded settings use an iso
 In Zen Suite, open BarZen from the main panel or enable **BarZen** under **Menu Bar → Extra icons for enabled apps**. The shortcut defaults to off on compatible hosts. With the BarZen shortcut off, hidden menus open beside the Zen Suite icon. If you turn both icons off, BarZen uses the edge of the hidden group without reserving a blank slot. Control-Option-Command-H still pauses hiding. Older hosts and the standalone app keep the BarZen button.
 The standalone launcher retains the existing app identity, updater and settings.
 Use the full ZenKit revision in Package.swift across all feature dependencies until the module API is tagged.
+
+## Mac architectures
+
+New builds produce one universal DMG for Apple silicon and Intel Macs.
+Earlier downloads with `-arm64.dmg` require Apple silicon. The minimum macOS
+version and existing update feed are unchanged.

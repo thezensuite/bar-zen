@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "BarZen",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("15.0")],
     products: [.library(name: "BarModule", targets: ["BarModule"])],
     dependencies: [
         .package(url: "https://github.com/thezensuite/zen-kit.git", revision: "ecd4b0d5fe8db76eda55b4eb88c61ca8e301ee9b")
