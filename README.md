@@ -79,7 +79,7 @@ Press **Control + Option + Command + H** to expand the bar and pause hiding. Cho
 
 When BarZen verifies a layout, it saves one local copy of the hidden selections and icon order. If a change fails or you pause with unsaved placement changes, choose **Restore Last Working Layout…** and confirm. This keeps your pause state and other settings. Apps already offline at launch keep their saved slots. If an active app disappears or a move fails, BarZen keeps the previous copy.
 
-The divider belongs to BarZen and disappears if the process exits. After an unexpected exit, reopen BarZen to start paused and attempt to return previously moved items to their neighbors. Screen space, missing apps and changed window IDs can prevent exact restoration. Hold Command and drag items in the menu bar to adjust positions manually.
+The divider belongs to BarZen and disappears if the process exits. After a restart or an unexpected exit, BarZen checks the menu bar twice for a stable arrangement before restoring your layout. Two consecutive interruptions during startup placement put BarZen in safe mode. Choose **Resume Hiding** to try again. A saved pause from an older version also requires one manual resume because those versions used the same setting for manual and automatic pauses. Screen space, missing apps and changed window IDs can prevent exact restoration. Hold Command and drag items in the menu bar to adjust positions manually.
 
 ## Scope and limitations
 

@@ -94,11 +94,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
             if !model.defaults.bool(forKey:"welcomed") { present() }
             return
         }
-        if model.defaults.bool(forKey:"unclean") {
-            model.recover("BarZen quit unexpectedly. Hiding is paused.")
-        }
-        model.defaults.set(true,forKey:"unclean")
-        model.defaults.synchronize()
+        model.prepareForLaunch()
         timer = Timer.scheduledTimer(withTimeInterval:2,repeats:true) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.tick() }
         }

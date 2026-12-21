@@ -73,6 +73,7 @@ Left-click the status icon and confirm the hidden icon grid opens. Press Escape 
 | BZ-015 | Full | Hide and reorder with a stationary pointer | [Relay](SettingsTests/PlacementStabilityTests.swift), [Sampler](Live/Pointer.swift) |
 | BZ-016 | Smoke | Resume a saved layout after input | [Launch](SettingsTests/LayoutRecoveryTests.swift), [Input](SettingsTests/PlacementStabilityTests.swift) |
 | BZ-017 | Full | Optional Suite shortcut and recovery | [Module](SettingsTests/ModuleTests.swift), [Layout](SettingsTests/LayoutRecoveryTests.swift) |
+| BZ-018 | Full | Startup restore and repeated interruptions | [Startup](SettingsTests/StartupRestoreTests.swift) |
 
 ## 4. Run the cases
 
@@ -175,6 +176,15 @@ Use a disposable profile with two authorized builds on a local Sparkle test feed
 2. Use the Zen Suite panel to open BarZen. Open the hidden checkmark menu and dismiss it. Within ten seconds the checkmark should return to hiding. Enable the extra icon in Menu Bar. Verify one clickable BarZen icon, unchanged hidden selection and a working panel. Restart and verify the choice survives. Disable the extra icon and repeat the menu test.
 3. With only the Suite icon visible, check that no blank slot remains and the borrowed checkmark appears next to Zen Suite. Hide the Suite icon too. Verify the two neighboring icons close the gap, no empty shortcut window remains, and the diamond stays visible. Reopen from Spotlight, borrow the checkmark, dismiss it and verify it folds again.
 4. Use Control-Option-Command-H to recover the checkmark. Check for blank slots while paused, after resuming and after unhiding the last probe. Toggle only the Suite icon while the BarZen shortcut stays off, then test the BarZen shortcut alone. Verify the panel, borrowed menu and emergency recovery in each state. Restore both icon preferences, probe positions and pause state. Stop the plugin before checking that standalone BarZen still has its button. Mark unavailable builds or permissions BLOCKED.
+
+### BZ-018 · Restart and safe mode
+
+Only use a disposable account authorized for termination tests. Run once with standalone BarZen and once with a test Suite containing only BarZen. Start from the BZ-005 probes with the checkmark hidden and the diamond visible. Record the build, pause state and icon counts. Do not terminate a personal session.
+
+1. Force quit the test process **after** placement. Relaunch, let the bar settle and confirm within 15 seconds that only the checkmark hides without a prompt. Repeat after a normal quit. With separate reboot approval repeat after login, allowing the probes to start in either order.
+2. Use **Pause Hiding**, terminate and relaunch. Wait 15 seconds. Both probes must remain visible until **Resume Hiding**. Confirm the selections are unchanged.
+3. In a debugger, interrupt the test process after the startup attempt is persisted and before placement finishes. Relaunch. One interruption must allow another automatic attempt. Interrupt that attempt at the same point. Relaunch and confirm safe mode leaves both probes visible, even after another relaunch. A missed breakpoint is an invalid trial.
+4. Resume once, allow 15 seconds for placement, and verify only the checkmark hides. Repeat step 1 to verify the counter reset. Restore both probes and the starting pause state. Record blocked steps separately.
 
 ## 5. Clean up
 
