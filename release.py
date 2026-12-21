@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 
 APP = "BarZen"
 REPO = "thezensuite/bar-zen"
-UNIVERSAL = False
+UNIVERSAL = True
 ROOT = Path(__file__).resolve().parent
 BASE = f"https://github.com/{REPO}"
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
@@ -95,6 +95,8 @@ def bump(folder, version):
     doc = readme.read_text()
     for prefix in ("releases/download/v", f"{APP}-", f"{APP} ", "Version "):
         doc = re.sub(re.escape(prefix + old) + r"(?![0-9])", prefix + version, doc)
+    doc = doc.replace(f"{APP}-{version}-arm64.dmg", f"{APP}-{version}.dmg")
+    doc = doc.replace(f"Download {APP} {version} for Apple silicon]", f"Download {APP} {version}]")
     for asset in files(version)[:2]:
         require(f"{BASE}/releases/download/v{version}/{asset})" in doc,
                 f"Missing README link for {asset}")

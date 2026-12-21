@@ -14,18 +14,35 @@ case "$mode" in
     *) echo "Usage: ./build.sh [dev|release]" >&2; exit 2 ;;
 esac
 mkdir -p "$out"
-swift build -c release
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/image/BarZen.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$(swift build -c release --show-bin-path)/BarZen" "$app/Contents/MacOS/"
+# Preserve each slice before SwiftPM reuses its products directory.
+product=BarZen
+minimum=$(plutil -extract LSMinimumSystemVersion raw Info.plist)
+exe="$app/Contents/MacOS/$product"
+for arch in arm64 x86_64; do
+    triple="$arch-apple-macosx$minimum"
+    swift build -c release --triple "$triple"
+    bin=$(swift build -c release --triple "$triple" --show-bin-path)
+    cp "$bin/$product" "$stage/$arch"
+done
+lipo -create "$stage/arm64" "$stage/x86_64" -output "$exe"
+for arch in arm64 x86_64; do
+    lipo "$exe" -verify_arch "$arch"
+    target=$(xcrun vtool -arch "$arch" -show-build "$exe" | awk '$1 == "minos" {print $2}')
+    echo "$product $arch minimum macOS $target (expected $minimum)"
+    test "$target" = "$minimum"
+done
 sparkle=$(find .build/artifacts -type d -name Sparkle.xcframework -print -quit)
 test -n "$sparkle"
 mkdir -p "$app/Contents/Frameworks"
 ditto "$sparkle/macos-arm64_x86_64/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 cp "$(dirname "$sparkle")/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
-install -m 0644 .build/checkouts/zen-kit/LICENSE "$app/Contents/Resources/ZenKit-LICENSE.txt"
+# Copy only the text. A hidden checkout flag becomes FinderInfo on HFS+ images.
+cat .build/checkouts/zen-kit/LICENSE > "$app/Contents/Resources/ZenKit-LICENSE.txt"
+chmod 0644 "$app/Contents/Resources/ZenKit-LICENSE.txt"
 install -m 0644 LICENSE "$app/Contents/Resources/LICENSE.txt"
 install -m 0644 NOTICE "$app/Contents/Resources/NOTICE.txt"
 cp Info.plist "$app/Contents/"
@@ -42,16 +59,16 @@ if [[ "$mode" == release ]]; then
     ./notarize.sh sign-app "$app"
 else
     codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
-    codesign --verify --deep --strict "$app"
+    codesign --verify --deep --all-architectures --strict "$app"
 fi
 ln -s /Applications "$stage/image/Applications"
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
-name="BarZen-$version-$(uname -m).dmg"
-hdiutil create -quiet -volname BarZen -srcfolder "$stage/image" -format UDZO "$stage/$name"
+name="BarZen-$version.dmg"
+hdiutil create -volname BarZen -srcfolder "$stage/image" -format UDZO "$stage/$name"
 if [[ "$mode" == release ]]; then
     ./notarize.sh submit "$stage/$name"
 fi
-hdiutil verify -quiet "$stage/$name"
+hdiutil verify "$stage/$name"
 mv "$stage/$name" "$out/"
 if [[ -e "$out/BarZen.app" ]]; then mv "$out/BarZen.app" "$stage/old.app"; fi
 mv "$app" "$out/"
