@@ -63,6 +63,8 @@ final class Manager: ObservableObject {
     private var hiddenRetry = HiddenRetry()
     private var resumingGroup = false
     private var layoutRecovery = LayoutRecovery()
+    private var startup = StartupRestore()
+    private var shuttingDown = false
     private var arrivals = ArrivalCheck()
     var closePanel: () -> Void = {}
     // Only restore items moved by BarZen. Window IDs are transient across launches.
@@ -209,6 +211,21 @@ final class Manager: ObservableObject {
         divider.button?.isEnabled = false
     }
 
+    func prepareForLaunch() {
+        guard supported else { return }
+        // Older builds used the same pause bit for automatic and manual
+        // pauses. Never undo an existing pause without the user's consent.
+        let enabled = !paused && canManage && (!hidden.isEmpty || customLayout)
+        if !startup.prepare(defaults, enabled: enabled) {
+            paused = true
+            resumingGroup = false
+            message = "Safe mode: layout restore was interrupted twice. Choose Resume Hiding to retry."
+        }
+        // Older builds and the one-shot update boundary still use this flag.
+        defaults.set(true, forKey: "unclean")
+        defaults.synchronize()
+    }
+
     private var pending: [UUID: Task<Void, Never>] = [:]
 
     private func schedule(_ operation: @escaping @MainActor () async -> Void) {
@@ -222,12 +239,13 @@ final class Manager: ObservableObject {
     /// Let an in-flight drag finish before recovering the original positions.
     /// Keep the divider alive until all asynchronous work has completed.
     func shutdown(restarting: Bool = false) async {
+        shuttingDown = true
+        startup.end(defaults)
         let keepGroup = canKeepGroupOnExit(restarting:restarting)
         clearLayoutDelay()
         generation += 1
         for job in Array(pending.values) { await job.value }
         if supported {
-            let wasPaused = defaults.bool(forKey: "paused")
             if keepGroup && preserveGroupForUpdate() {
                 // Removing the divider reveals the group. Keep the original
                 // neighbors for a later pause or ordinary quit.
@@ -237,10 +255,10 @@ final class Manager: ObservableObject {
                 await withCheckedContinuation { continuation in
                     recover { continuation.resume() }
                 }
-                defaults.set(wasPaused, forKey: "paused")
             }
             expand()
             defaults.set(false, forKey: "unclean")
+            defaults.synchronize()
             NSStatusBar.system.removeStatusItem(divider)
         }
         NSStatusBar.system.removeStatusItem(button)
@@ -434,6 +452,7 @@ final class Manager: ObservableObject {
         let token = generation
         busy = true
         activeMenu = false
+        startup.end(defaults, retry: true)
         // Wait for the display and status windows to settle after wake/hotplug.
         schedule { [self] in
             try? await Task.sleep(for:.milliseconds(1400))
@@ -551,15 +570,18 @@ final class Manager: ObservableObject {
 
     func recover(_ reason: String? = nil, transientLayout: Bool = false, finished: (() -> Void)? = nil) {
         guard supported else { finished?(); return }
-        // Explicit pause, emergency shortcut, crash recovery and permission
-        // loss must always cancel any pending automatic resumption.
+        // Explicit pauses, the emergency shortcut and permission loss
+        // always cancel pending automatic resumption.
         if transientLayout { layoutRecovery.interrupted() }
         else { layoutRecovery = LayoutRecovery() }
         clearLayoutDelay()
         generation += 1
         retryAfter = nil
         paused = true
-        defaults.set(!layoutRecovery.waiting, forKey:"paused")
+        startup.end(defaults, retry: layoutRecovery.waiting)
+        // Shutdown expands the bar temporarily. Never publish a user pause
+        // while waiting for the original positions to be restored.
+        if !shuttingDown { defaults.set(!layoutRecovery.waiting, forKey:"paused") }
         activeMenu = false
         busy = false
         expand()
@@ -596,6 +618,7 @@ final class Manager: ObservableObject {
 
     func resume() {
         guard checkAccess(), canManage, !busy, !activeMenu else { return }
+        startup.resume(defaults)
         layoutRecovery = LayoutRecovery()
         arrivals = ArrivalCheck()
         beginHiding()
@@ -758,6 +781,7 @@ final class Manager: ObservableObject {
         // or unrelated launch must leave other failures alone.
         if !keepFolded { clearFailures() }
         if hidden.isEmpty && origins.isEmpty && !customLayout {
+            startup.end(defaults)
             expand()
             message = nil
             refresh()
@@ -776,6 +800,7 @@ final class Manager: ObservableObject {
             if token == generation && !deferredLayout { await sortVisible(token) }
             guard token == generation else { return }
             busy = false
+            startup.end(defaults, retry: deferredLayout)
             if !deferredLayout {
                 layoutRecovery = LayoutRecovery()
                 arrivals = ArrivalCheck()
@@ -841,6 +866,7 @@ final class Manager: ObservableObject {
         let startedFolded = folded
         var attempted = Set<UInt32>()
         var retrying = Set<UInt32>()
+        var startupScan = StartupScan()
         var check = PlacementCheck()
         var bypass = Bypass()
         var foldedBypass = Bypass()
@@ -874,7 +900,17 @@ final class Manager: ObservableObject {
                     continue
                 }
             }
+            if step == .stop { startupScan = StartupScan() }
             guard let step = check.confirmed(step) else { continue }
+            if startup.isPending && step != .stop {
+                switch startupScan.observe(slots) {
+                case .wait: continue
+                case .deferPass:
+                    delayLayout(.placement)
+                    return
+                case .ready: startup.begin(defaults)
+                }
+            }
             switch step {
             case .stop:
                 if !reset {

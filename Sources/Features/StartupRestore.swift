@@ -1,0 +1,73 @@
+import Foundation
+import Policy
+
+/// An unclean exit anywhere in the Suite says nothing about BarZen. Leave a
+/// marker only while applying the initial layout, scoped to this host's defaults.
+struct StartupRestore {
+    private static let key = "startupRestoreAttempt"
+    private enum Phase {
+        case idle, pending(Int), applying(Int), safeMode
+    }
+    private var phase = Phase.idle
+
+    var isPending: Bool {
+        if case .pending = phase { return true }
+        return false
+    }
+
+    /// Consume the previous attempt before waiting for input or the menu bar.
+    /// A second interrupted restore stays blocked until an explicit resume.
+    mutating func prepare(_ defaults: UserDefaults, enabled: Bool) -> Bool {
+        let previous = max(0, defaults.integer(forKey: Self.key))
+        if enabled && previous >= 2 {
+            phase = .safeMode
+            return false
+        }
+        if previous > 0 { defaults.removeObject(forKey: Self.key) }
+        phase = enabled ? .pending(previous) : .idle
+        return true
+    }
+
+    mutating func begin(_ defaults: UserDefaults) {
+        guard case .pending(let previous) = phase else { return }
+        phase = .applying(previous)
+        defaults.set(previous + 1, forKey: Self.key)
+        defaults.synchronize()
+    }
+
+    /// Deferrals and display changes are not crashes. A later pass in this
+    /// session continues the same attempt rather than spending another one.
+    mutating func end(_ defaults: UserDefaults, retry: Bool = false) {
+        switch phase {
+        case .applying(let previous):
+            defaults.removeObject(forKey: Self.key)
+            defaults.synchronize()
+            phase = retry ? .pending(previous) : .idle
+        case .pending where !retry:
+            phase = .idle
+        default:
+            break
+        }
+    }
+
+    mutating func resume(_ defaults: UserDefaults) {
+        guard case .safeMode = phase else { return }
+        defaults.removeObject(forKey: Self.key)
+        phase = .pending(0)
+    }
+}
+
+/// Require the same window IDs, owners, order and divider sides twice before
+/// the first move. Yield to the normal timer if items keep arriving at login.
+struct StartupScan {
+    enum Decision { case wait, ready, deferPass }
+    private var previous: [Slot]?
+    private var remaining = 8
+
+    mutating func observe(_ slots: [Slot]) -> Decision {
+        if previous == slots { return .ready }
+        previous = slots
+        remaining -= 1
+        return remaining > 0 ? .wait : .deferPass
+    }
+}
