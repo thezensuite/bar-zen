@@ -20,15 +20,20 @@ app="$stage/image/BarZen.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # Preserve each slice before SwiftPM reuses its products directory.
 product=BarZen
+minimum=$(plutil -extract LSMinimumSystemVersion raw Info.plist)
 exe="$app/Contents/MacOS/$product"
 for arch in arm64 x86_64; do
-    swift build -c release --arch "$arch"
-    bin=$(swift build -c release --arch "$arch" --show-bin-path)
+    triple="$arch-apple-macosx$minimum"
+    swift build -c release --triple "$triple"
+    bin=$(swift build -c release --triple "$triple" --show-bin-path)
     cp "$bin/$product" "$stage/$arch"
 done
 lipo -create "$stage/arm64" "$stage/x86_64" -output "$exe"
 for arch in arm64 x86_64; do
     lipo "$exe" -verify_arch "$arch"
+    target=$(xcrun vtool -arch "$arch" -show-build "$exe" | awk '$1 == "minos" {print $2}')
+    echo "$product $arch minimum macOS $target (expected $minimum)"
+    test "$target" = "$minimum"
 done
 sparkle=$(find .build/artifacts -type d -name Sparkle.xcframework -print -quit)
 test -n "$sparkle"
@@ -59,11 +64,11 @@ fi
 ln -s /Applications "$stage/image/Applications"
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 name="BarZen-$version.dmg"
-hdiutil create -quiet -volname BarZen -srcfolder "$stage/image" -format UDZO "$stage/$name"
+hdiutil create -volname BarZen -srcfolder "$stage/image" -format UDZO "$stage/$name"
 if [[ "$mode" == release ]]; then
     ./notarize.sh submit "$stage/$name"
 fi
-hdiutil verify -quiet "$stage/$name"
+hdiutil verify "$stage/$name"
 mv "$stage/$name" "$out/"
 if [[ -e "$out/BarZen.app" ]]; then mv "$out/BarZen.app" "$stage/old.app"; fi
 mv "$app" "$out/"
