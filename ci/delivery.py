@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import release as r
+import paired
 
 LEGACY = ROOT / "ci/legacy.xml"
 LEGACY_HASH = "5e773ab4ed5cb8873cd3262701af3690105182d334a1157a44bf41dfb0cdfc54"
@@ -186,8 +187,9 @@ def publish(previous, folder):
     sha = guard(publish=True)
     p = candidate(previous)
     tag = "v" + p[r.VERSION]
+    plugin = paired.separate(folder, r.APP, p[r.VERSION])
     digests = verify_set(folder, p)
-    check(manifest_digest(digests) == os.environ["SIGNED_DIGEST"], "Signed artifact changed")
+    check(manifest_digest({**digests, **plugin}) == os.environ["SIGNED_DIGEST"], "Signed artifact changed")
     check(r.api("releases/latest")["tag_name"] == previous, "New release already available")
     check(not r.release_for(tag), "Existing release or draft requires inspection")
     check(not r.api("git/matching-refs/tags/" + tag), "Tag already exists")
@@ -215,17 +217,21 @@ if __name__ == "__main__":
         plan()
     elif action == "before-sign":
         check(current_release()[1] == previous, "Release changed since packaging")
+        paired.before_sign(tmp, r.api)
     elif action == "prepare":
-        prepare(previous, tmp / "unsigned")
+        paired.prepare(tmp, r.APP, candidate(previous)[r.VERSION], lambda: prepare(previous, tmp / "unsigned"))
     elif action == "filename":
         print(r.files(candidate(previous)[r.VERSION])[0])
     elif action == "inspect":
-        validate_app(tmp / "image" / (r.APP + ".app"), candidate(previous))
+        p = candidate(previous)
+        validate_app(tmp / "image" / (r.APP + ".app"), p)
+        paired.isolate(tmp, r.APP, p[r.VERSION])
     elif action == "validate":
         p = candidate(previous)
         validate_dmg(tmp / "final" / r.files(p[r.VERSION])[0], p)
     elif action == "digest":
-        digest = manifest_digest(verify_set(tmp / "final", candidate(previous)))
+        p = candidate(previous)
+        digest = manifest_digest(paired.include(tmp, r.APP, p[r.VERSION], verify_set(tmp / "final", p)))
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print(f"digest={digest}", file=out)
     elif action == "verify":
