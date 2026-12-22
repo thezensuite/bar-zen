@@ -132,6 +132,62 @@ final class LayoutRecoveryTests: XCTestCase {
     private let slots = [Slot(1, "a", left: true), Slot(2, "a", left: true),
                          Slot(3, "b", left: true), Slot(4, "c", left: false)]
 
+    @MainActor func testAddingHiddenTileKeepsFoldWhileWaitingAndMovesOnlyNewTile() throws {
+        let model = try fixture()
+        let previous = model.currentLayout
+        model.rememberVerified(slots, visible: [4], ordered: true)
+        model.automaticInputReady = { false }
+        model.failedOwners = [3: "b", 4: "c"]
+        model.placeTile(model.tiles[2], hidden: true, onto: "b")
+
+        XCTAssertTrue(model.folded)
+        XCTAssertFalse(model.busy)
+        XCTAssertEqual(model.layoutDelay, .input)
+        XCTAssertEqual(model.failedOwners, [3: "b"])
+        XCTAssertEqual(model.order, ["a", "c", "b"])
+        XCTAssertEqual(model.hidden["c"], "Third")
+        XCTAssertEqual(SavedLayout.load(model.defaults), previous)
+        XCTAssertFalse(model.resumePendingLayout())
+        model.automaticInputReady = { true }
+        XCTAssertTrue(model.resumePendingLayout())
+        XCTAssertTrue(model.folded)
+        XCTAssertEqual(plan(effectiveSlots(slots, skipping: model.skipped),
+                            hiding: Set(model.hidden.keys)), .move(4, left: true))
+    }
+
+    @MainActor func testRapidHideEditsCoalesceAndPauseCancelsPendingPlacement() throws {
+        let model = try fixture()
+        model.hidden = ["a": "First"]
+        model.automaticInputReady = { false }
+        model.placeTile(model.tiles[1], hidden: true, onto: nil)
+        model.placeTile(model.tiles[2], hidden: true, onto: nil)
+        XCTAssertTrue(model.folded)
+        XCTAssertEqual(model.layoutDelay, .input)
+        XCTAssertEqual(model.defaults.dictionary(forKey: "hidden") as? [String: String],
+                       ["a": "First", "b": "Second", "c": "Third"])
+        model.recover()
+        model.automaticInputReady = { true }
+        XCTAssertNil(model.layoutDelay)
+        XCTAssertFalse(model.resumePendingLayout())
+        XCTAssertTrue(model.paused)
+    }
+
+    @MainActor func testInputDelayDoesNotAddAWarningRowToThePanel() throws {
+        let model = try fixture()
+        model.tiles.removeLast() // Exclude the unrelated offline tile.
+        func height() -> CGFloat {
+            NSHostingView(rootView: Dashboard(model: model, openSettings: {})).fittingSize.height
+        }
+        let normal = height()
+        model.automaticInputReady = { false }
+        model.applySavedLayout()
+        XCTAssertEqual(model.layoutDelay, .input)
+        XCTAssertEqual(height(), normal, accuracy: 1)
+        model.failedOwners = [3: "b"]
+        XCTAssertGreaterThan(height(), normal)
+        model.recover()
+    }
+
     @MainActor func testRestoreVerifiedLayoutAfterRestartPreservesPauseAndOtherSettings() throws {
         let model = try fixture()
         model.customLayout = true

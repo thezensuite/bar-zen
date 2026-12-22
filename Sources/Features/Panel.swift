@@ -206,15 +206,15 @@ private struct LayoutFeedback: View {
         let affected = model.tiles.filter { model.issue(for: $0) != nil }
         if model.canManage {
             if !model.paused && !model.activeMenu {
-                if let delay = model.layoutDelay {
+                if model.layoutDelay == .placement {
                     HStack {
-                        Text(delay == .input ? "Waiting for a break in input…" : "Layout changed. Retrying…")
+                        Text("Layout changed. Retrying…")
                             .foregroundStyle(.secondary).fixedSize(horizontal:false, vertical:true)
                         Spacer(minLength: 4)
                         Button("Retry") { model.resumePendingLayout(manual:true) }
                             .controlSize(.small).disabled(model.busy)
                     }.font(.callout)
-                } else if model.busy {
+                } else if model.layoutDelay == nil && model.busy {
                     Text("Applying layout…").font(.callout).foregroundStyle(.secondary)
                 }
             }
