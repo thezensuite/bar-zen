@@ -61,6 +61,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
     var sizing: NSKeyValueObservation?
 
     func start() {
+        if !context.services.isPreview { SuiteAction.start() }
         active = true
         panel.delegate = self
         model.closePanel = { [weak self] in self?.dismiss() }
@@ -157,6 +158,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
     @objc private func willRestart() { updateRestart = true }
 
     func stop() async {
+        SuiteAction.stop()
         active = false
         iconPreference.stop()
         timer?.invalidate()
