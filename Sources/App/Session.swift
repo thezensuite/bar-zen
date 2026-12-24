@@ -37,6 +37,29 @@ final class MenuIconPreference: NSObject {
     }
 }
 
+// Optional host notification for Restart & Update. Sparkle handles both
+// standalone updates and updates to the Suite executable.
+@MainActor
+final class UpdateRestart: NSObject {
+    private let center: NotificationCenter
+    private(set) var requested = false
+
+    init(center: NotificationCenter = .default) { self.center = center }
+
+    func start(standalone: Bool) {
+        stop()
+        requested = false
+        center.addObserver(self, selector: #selector(willRestart), name: .SUUpdaterWillRestart, object: nil)
+        if !standalone {
+            center.addObserver(self, selector: #selector(willRestart),
+                name: Notification.Name("com.thezensuite.ZenSuite.willRestartForUpdate.v1"), object: nil)
+        }
+    }
+
+    @objc private func willRestart() { requested = true }
+    func stop() { center.removeObserver(self) }
+}
+
 @MainActor
 final class Controller: NSObject, ZenSession, NSWindowDelegate {
     let model: Manager
@@ -45,7 +68,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
     private var active = false
     private let iconPreference = MenuIconPreference()
     private var iconImage: NSImage?
-    private var updateRestart = false
+    private let updateRestart = UpdateRestart()
 
     init(context: ZenModuleContext) {
         self.context = context
@@ -96,14 +119,17 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
         }
         model.prepareForLaunch()
         timer = Timer.scheduledTimer(withTimeInterval:2,repeats:true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.tick() }
+            MainActor.assumeIsolated {
+                guard let self, self.active else { return }
+                if self.hotkey == nil { self.registerRecoveryShortcut() }
+                self.model.tick()
+            }
         }
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(screenChange),
             name:NSWorkspace.didWakeNotification,object:nil)
         NotificationCenter.default.addObserver(self,selector:#selector(screenChange),
             name:NSApplication.didChangeScreenParametersNotification,object:nil)
-        NotificationCenter.default.addObserver(self, selector:#selector(willRestart),
-                                               name:.SUUpdaterWillRestart, object:nil)
+        updateRestart.start(standalone: context.standalone)
         model.refresh()
         model.applySavedLayout()
         if !model.defaults.bool(forKey:"welcomed") || model.paused {
@@ -131,7 +157,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
                 guard id == 1 else { return }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.active else { return }
-                    self.model.recover()
+                    self.model.recover(.manual)
                 }
             }
         }
@@ -139,8 +165,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
             hotkey = ZenShortcut(keyCode: kVK_ANSI_H, modifiers: UInt32(controlKey | optionKey | cmdKey),
                                  signature: 0x425A454E)
         }
-        model.emergencyAvailable = hotkey != nil
-        if hotkey == nil { model.recover() }
+        model.setShortcutAvailable(hotkey != nil)
     }
 
     @objc func screenChange() {
@@ -154,11 +179,10 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
             .onDisappear { self.model.editing = false })
     }
 
-    @objc private func willRestart() { updateRestart = true }
-
     func stop() async {
         active = false
         iconPreference.stop()
+        updateRestart.stop()
         timer?.invalidate()
         timer = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -172,7 +196,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
         settingsWindow?.close()
         settingsWindow = nil
         model.button.button?.isEnabled = false
-        await model.shutdown(restarting:updateRestart)
+        await model.shutdown(restarting:updateRestart.requested)
     }
 
     @objc func toggle() {
@@ -196,7 +220,7 @@ final class Controller: NSObject, ZenSession, NSWindowDelegate {
     }
 
     @objc func toggleHiding() {
-        if model.paused { model.resume() } else { model.recover() }
+        if model.paused { model.resume() } else { model.recover(.manual) }
     }
 
     @objc func openSettings() {

@@ -71,9 +71,9 @@ final class PlacementStabilityTests: XCTestCase {
         model.failedOwners = [1:"a"]
         XCTAssertFalse(model.canKeepGroupOnExit(restarting:true))
         model.failedOwners = [:]
-        model.paused = true
+        model.pause = .manual
         XCTAssertFalse(model.canKeepGroupOnExit(restarting:true))
-        model.paused = false
+        model.pause = nil
         model.trusted = false
         XCTAssertFalse(model.canKeepGroupOnExit(restarting:true))
     }

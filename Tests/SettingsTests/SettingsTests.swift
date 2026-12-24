@@ -18,7 +18,7 @@ final class SettingsTests: XCTestCase {
             model.hidden = ["saved": "Saved icon"]
             XCTAssertEqual(model.showsHidingControls, allowed)
             if !allowed {
-                model.paused = true
+                model.pause = .manual
                 model.resume()
                 model.tick()
                 model.refresh()
@@ -59,7 +59,7 @@ final class SettingsTests: XCTestCase {
         model.reorder("first", "second")
         model.toggle(first)
         model.placeTile(first, hidden: false, onto: "second")
-        model.recover { completions += 1 }
+        model.recover(.shutdown) { completions += 1 }
         model.screenChanged()
 
         XCTAssertEqual(completions, 1)

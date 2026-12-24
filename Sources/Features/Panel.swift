@@ -92,7 +92,7 @@ struct Dashboard: View {
             }
             if model.showsHidingControls {
                 Button {
-                    if model.paused { model.resume() } else { model.recover() }
+                    if model.paused { model.resume() } else { model.recover(.manual) }
                 } label: {
                     HStack {
                         Image(systemName:model.paused ? "eye.slash" : "eye")
@@ -124,7 +124,7 @@ struct BarSettings: View {
         } footer: {
             if model.showsHidingControls {
                 Button {
-                    if model.paused { model.resume() } else { model.recover() }
+                    if model.paused { model.resume() } else { model.recover(.manual) }
                 } label: {
                     Label(model.paused ? "Resume Hiding" : "Pause Hiding",
                           systemImage: model.paused ? "play.fill" : "pause.fill")

@@ -16,7 +16,7 @@ final class StartupRestoreTests: XCTestCase {
         let services = ZenServices(previewLogin: .off, trusted: trusted, updates: .automatic)
         let model = Manager(preview: services, os: ZenOSVersion(15), defaults: defaults)
         model.hidden = ["fixture": "Fixture"]
-        model.paused = defaults.bool(forKey: "paused")
+        model.pause = Manager.Pause.saved(in: defaults)
         model.prepareForLaunch()
         model.refresh()
         return model
@@ -46,7 +46,7 @@ final class StartupRestoreTests: XCTestCase {
         app.applySavedLayout()
         XCTAssertFalse(app.paused)
         XCTAssertEqual(app.layoutDelay, .input)
-        app.recover()
+        app.recover(.manual)
         let relaunched = launch(defaults)
         relaunched.automaticInputReady = { false }
         relaunched.applySavedLayout()
@@ -108,11 +108,75 @@ final class StartupRestoreTests: XCTestCase {
         }
     }
 
-    @MainActor func testDeniedAccessStillRequiresExplicitResume() throws {
+    @MainActor func testDeniedAccessDefersUntilAccessReturns() throws {
         let defaults = try preferences()
         defaults.set(true, forKey: "unclean")
         let denied = launch(defaults, trusted: false)
-        XCTAssertTrue(denied.paused)
-        XCTAssertTrue(launch(defaults).paused)
+        XCTAssertEqual(denied.pause, .unavailable)
+        XCTAssertFalse(launch(defaults).paused)
+        denied.automaticInputReady = { false }
+        denied.readAccess = { true }
+        denied.tick()
+        XCTAssertFalse(denied.paused)
+        XCTAssertEqual(denied.layoutDelay, .input)
+    }
+
+    @MainActor func testOnlyManualPauseSurvivesUpdateAndRestoredAccess() throws {
+        let defaults = try preferences()
+        defaults.set(true, forKey: "paused")
+        defaults.set(2, forKey: "startupRestoreAttempt")
+        let migrated = launch(defaults)
+        XCTAssertFalse(migrated.paused)
+        XCTAssertFalse(defaults.bool(forKey: "paused"))
+        for cause in [Manager.Pause.layout, .unavailable, .shutdown] {
+            migrated.recover(cause)
+            XCTAssertFalse(launch(defaults).paused)
+        }
+        migrated.recover(.manual)
+        defaults.set("older/plugin.dylib", forKey: "startupRestoreBuild")
+        let updated = launch(defaults, trusted: false)
+        updated.setShortcutAvailable(false)
+        updated.readAccess = { true }
+        updated.setShortcutAvailable(true)
+        updated.tick()
+        updated.recover(.layout)
+        XCTAssertEqual(updated.pause, .manual)
+        updated.recover(.shutdown)
+        let next = launch(defaults)
+        XCTAssertEqual(next.pause, .manual)
+        next.resume()
+        XCTAssertFalse(launch(defaults).paused)
+    }
+
+    @MainActor func testShortcutConflictAtLaunchRetriesWithoutLosingManualPause() throws {
+        let defaults = try preferences()
+        let model = launch(defaults)
+        model.setShortcutAvailable(false)
+        model.tick()
+        XCTAssertEqual(model.pause, .unavailable)
+        XCTAssertFalse(launch(defaults).paused)
+        model.automaticInputReady = { false }
+        model.setShortcutAvailable(true)
+        model.tick()
+        XCTAssertFalse(model.paused)
+        XCTAssertEqual(model.layoutDelay, .input)
+        model.setShortcutAvailable(false)
+        model.recover(.manual)
+        model.setShortcutAvailable(true)
+        model.tick()
+        XCTAssertEqual(launch(defaults).pause, .manual)
+    }
+
+    func testHostAndPluginUpdatesEachResetOnlyTheInterruptedBuild() throws {
+        let defaults = try preferences()
+        for build in ["1008/BarZen-1.dylib", "1008/BarZen-2.dylib", "1009/BarZen-2.dylib"] {
+            for _ in 0..<2 {
+                var attempt = StartupRestore()
+                XCTAssertTrue(attempt.prepare(defaults, enabled: true, build: build))
+                attempt.begin(defaults)
+            }
+            var blocked = StartupRestore()
+            XCTAssertFalse(blocked.prepare(defaults, enabled: true, build: build))
+        }
     }
 }

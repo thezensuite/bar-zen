@@ -75,11 +75,13 @@ For a local rehearsal, run `./release.py patch` on a clean feature branch with t
 
 ## Recovery
 
-Press **Control + Option + Command + H** to expand the bar and pause hiding. Choose **Resume Hiding** to resume. If an older version paused hiding after a display change, choose **Resume Hiding** once after updating. If the shortcut is unavailable, free it up and choose **Retry**. Losing Accessibility access also pauses hiding. After restoring access, choose **Resume Hiding**. You can edit your layout while paused with access enabled. The changes take effect when you resume. Use one menu bar manager at a time.
+Choose **Pause Hiding** or press **Control + Option + Command + H** to expand the bar. That choice survives restarts and updates until you choose **Resume Hiding**. Earlier versions saved automatic and manual pauses together. The first upgrade from those versions retries the saved layout. If you had paused intentionally, choose **Pause Hiding** once more.
+
+If Accessibility access is lost or the recovery shortcut is unavailable, BarZen waits for both to be available again. Restore access or free the shortcut. BarZen checks every two seconds and retries when input is idle unless you paused manually. You can edit your layout while paused with access enabled. The changes take effect when you resume. Use one menu bar manager at a time.
 
 When BarZen verifies a layout, it saves one local copy of the hidden selections and icon order. If a change fails or you pause with unsaved placement changes, choose **Restore Last Working Layout…** and confirm. This keeps your pause state and other settings. Apps already offline at launch keep their saved slots. If an active app disappears or a move fails, BarZen keeps the previous copy.
 
-The divider belongs to BarZen and disappears if the process exits. After a restart or an unexpected exit, BarZen checks the menu bar twice for a stable arrangement before restoring your layout. Two consecutive interruptions during startup placement put BarZen in safe mode. Choose **Resume Hiding** to try again. A saved pause from an older version also requires one manual resume because those versions used the same setting for manual and automatic pauses. Screen space, missing apps and changed window IDs can prevent exact restoration. Hold Command and drag items in the menu bar to adjust positions manually.
+The divider belongs to BarZen and disappears if the process exits. After a restart or an unexpected exit, BarZen checks the menu bar twice for a stable arrangement before restoring your layout. Two consecutive interruptions during startup placement on the same build put BarZen in safe mode. Choose **Resume Hiding** to try again. Updating BarZen or the Suite host resets this interruption count. Screen space, missing apps and changed window IDs can prevent exact restoration. Hold Command and drag items in the menu bar to adjust positions manually.
 
 ## Scope and limitations
 
