@@ -4,6 +4,23 @@ import ZenSystem
 @testable import BarModule
 
 final class ModuleTests: XCTestCase {
+    @MainActor func testUpdateRestartIsScopedToRunningSuiteSession() {
+        let center = NotificationCenter()
+        let restart = UpdateRestart(center: center)
+        let name = Notification.Name("com.thezensuite.ZenSuite.willRestartForUpdate.v1")
+        restart.start(standalone: true)
+        center.post(name: name, object: nil)
+        XCTAssertFalse(restart.requested)
+        restart.start(standalone: false)
+        center.post(name: name, object: nil)
+        restart.stop()
+        XCTAssertTrue(restart.requested)
+        restart.start(standalone: false)
+        restart.stop()
+        center.post(name: name, object: nil)
+        XCTAssertFalse(restart.requested)
+    }
+
     @MainActor func testMenuIconNegotiationIsScopedToEmbeddedSession() {
         let center = NotificationCenter()
         let preference = MenuIconPreference(center: center)

@@ -135,13 +135,13 @@ Separately, use a narrow or notched test display where the borrowed checkmark ca
 
 On a disposable profile, hide the checkmark, leave the diamond visible and verify all running managed apps are correctly placed. Keep one unrelated saved app offline from launch and confirm its slot survives restoration. Reopen Layout after ten seconds. Choose **Pause Hiding**, swap the hidden selections and change icon size. Relaunch the same build. Confirm the edits persist and hiding stays paused. Cancel **Restore Last Working Layout…** once and check nothing changes. Confirm it next time. Only the original selections and order should return. Resume once and confirm the actual bar matches within 15 seconds. Restore both probes and size.
 
-Repeat BZ-008 with the diamond visible. After returning, pause and check its relative position if the neighbor is still identifiable. For an authorized upgrade run, begin with a preconfigured older build and verify the same selections and pause state after the upgrade. Check for duplicate tiles when only one version of a migrated utility is running. Record upgrade and display coverage separately.
+Repeat BZ-008 with the diamond visible. After returning, pause and check its relative position if the neighbor is still identifiable. For an authorized upgrade run, begin with a preconfigured older build and verify the same selections after the upgrade. A legacy pause with no recorded cause should retry once on upgrade. For builds that record manual intent, verify both the active and manually paused cases. Check for duplicate tiles when only one version of a migrated utility is running. Record upgrade and display coverage separately.
 
 ### BZ-012 · Permission loss and shortcut conflict
 
-Only change permissions with explicit authorization on an isolated Mac. With the checkmark hidden, revoke Accessibility for BarZen during the BZ-008 settling interval. Return to Layout immediately. Within five seconds confirm hiding pauses, the divider expands, edits and resume are blocked and selections persist. Restore access. Wait ten seconds, confirm no automatic folding, then resume once and verify placement. Repeat with Layout closed until the next timer tick. Restore the checkmark and initial permission state.
+Only change permissions with explicit authorization on an isolated Mac. With the checkmark hidden, revoke Accessibility for BarZen during the BZ-008 settling interval. Return to Layout immediately. Within five seconds confirm hiding pauses, the divider expands, edits and resume are blocked and selections persist. Restore access. Leave input idle and verify automatic placement within 15 seconds. Repeat with a manual pause already in place and verify no folding until **Resume Hiding**. Repeat with Layout closed until the next timer tick. Restore the checkmark and initial permission state.
 
-On a test account with a known conflict for Control-Option-Command-H, launch BarZen. Check that hiding stays paused. Release the test shortcut and click **Retry**. Verify **Resume Hiding** becomes available and hiding stays paused until selected. Restore the original shortcut configuration. Mark each unavailable setup BLOCKED.
+On a test account with a known conflict for Control-Option-Command-H, launch BarZen. Check that hiding stays paused. Release the test shortcut. Verify automatic recovery when idle without clicking **Retry**. Repeat with both access and the shortcut unavailable. Verify that restoring only one keeps the bar expanded. Restore the original shortcut configuration. Mark each unavailable setup BLOCKED.
 
 ### BZ-013 · Type to find a hidden icon
 
@@ -156,6 +156,7 @@ Use a disposable profile with two authorized builds on a local Sparkle test feed
 1. Hide the checkmark and diamond. Record their window IDs, the visible order and the saved layout. Update and relaunch with both probe processes running. Confirm both fold again without **Retry** and without a series of individual restore moves during shutdown. Confirm the saved choices and visible order match. Pause and verify both probes return to their original neighbors.
 2. Reproduce one transient refusal during launch. Let the owner recover after **Still visible** appears. Allow two idle timer checks. Confirm only the missed probe is retried and the folded sibling stays hidden. For a permanent refusal, repeat BZ-010. Pause during the wait and verify no retry until resume.
 3. During automatic placement move the pointer over a blank area, scroll and hold Shift. No new move should start during input. After releasing all controls, allow idle time. Verify the pointer stays at its last position and input remains responsive. Try both menu buttons on a probe and repeat on a secondary display. Record any jump or unexpected click as a failure. Restore both probes before quitting.
+4. Repeat the upgrade with a test Suite and **Restart & Update**, first with BarZen’s extra icon off, then on. Check that a group wider than the available menu bar can recover after a transient missing divider. Repeat after **Pause Hiding** and verify both probes remain visible until resumed.
 
 ### BZ-015 · Keep the pointer stationary throughout each move
 
@@ -185,7 +186,7 @@ Only use a disposable account authorized for termination tests. Run once with st
 1. Force quit the test process **after** placement. Relaunch, let the bar settle and confirm within 15 seconds that only the checkmark hides without a prompt. Repeat after a normal quit. With separate reboot approval repeat after login, allowing the probes to start in either order.
 2. Use **Pause Hiding**, terminate and relaunch. Wait 15 seconds. Both probes must remain visible until **Resume Hiding**. Confirm the selections are unchanged.
 3. In a debugger, interrupt the test process after the startup attempt is persisted and before placement finishes. Relaunch. One interruption must allow another automatic attempt. Interrupt that attempt at the same point. Relaunch and confirm safe mode leaves both probes visible, even after another relaunch. A missed breakpoint is an invalid trial.
-4. Resume once, allow 15 seconds for placement, and verify only the checkmark hides. Repeat step 1 to verify the counter reset. Restore both probes and the starting pause state. Record blocked steps separately.
+4. Resume once, allow 15 seconds for placement, and verify only the checkmark hides. Repeat step 1 to verify the counter reset. Recreate safe mode and update the test app or plugin. Verify an automatic retry on the new build with no change to saved selections. Restore both probes and the starting pause state. Record blocked steps separately.
 
 ## 5. Clean up
 

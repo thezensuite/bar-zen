@@ -31,7 +31,15 @@ final class Manager: ObservableObject {
     lazy var divider = NSStatusBar.system.statusItem(withLength: 1)
     @Published var tiles = [Tile]()
     @Published var hidden: [String:String]
-    @Published var paused: Bool
+    enum Pause {
+        case manual, unavailable, layout, safeMode, shutdown
+
+        static func saved(in defaults: UserDefaults) -> Self? {
+            defaults.bool(forKey: "manualPause") ? .manual : nil
+        }
+    }
+    @Published var pause: Pause?
+    var paused: Bool { pause != nil }
     @Published var busy = false
     @Published var message: String?
     @Published var trusted: Bool
@@ -175,7 +183,6 @@ final class Manager: ObservableObject {
         if let preview {
             readAccess = { preview.trusted }
             hidden = [:]
-            paused = false
             order = []
             size = .medium
             return
@@ -186,7 +193,7 @@ final class Manager: ObservableObject {
             origins = (try? JSONDecoder().decode([Origin].self,from:data)) ?? []
         }
         hidden = defaults.dictionary(forKey:"hidden") as? [String:String] ?? [:]
-        paused = defaults.bool(forKey:"paused")
+        pause = Pause.saved(in: defaults)
         order = defaults.stringArray(forKey:"order") ?? []
         size = Scale(rawValue: defaults.integer(forKey:"size")) ?? .medium
         guard supported else { return }
@@ -213,11 +220,14 @@ final class Manager: ObservableObject {
 
     func prepareForLaunch() {
         guard supported else { return }
-        // Older builds used the same pause bit for automatic and manual
-        // pauses. Never undo an existing pause without the user's consent.
-        let enabled = !paused && canManage && (!hidden.isEmpty || customLayout)
+        // Legacy "paused" also recorded lost permissions and failed scans.
+        // Mirror only explicit intent for older builds, never infer it from that bit.
+        if defaults.bool(forKey: "paused") && pause != .manual {
+            defaults.set(false, forKey: "paused")
+        }
+        let enabled = pause != .manual && (!hidden.isEmpty || customLayout)
         if !startup.prepare(defaults, enabled: enabled) {
-            paused = true
+            pause = .safeMode
             resumingGroup = false
             message = "Safe mode: layout restore was interrupted twice. Choose Resume Hiding to retry."
         }
@@ -253,7 +263,7 @@ final class Manager: ObservableObject {
                 defaults.set(position, forKey:"updateBoundary")
             } else if !origins.isEmpty && ZenPermissions.live.isTrusted {
                 await withCheckedContinuation { continuation in
-                    recover { continuation.resume() }
+                    recover(.shutdown) { continuation.resume() }
                 }
             }
             expand()
@@ -288,18 +298,27 @@ final class Manager: ObservableObject {
     func checkAccess() -> Bool {
         guard supported else { return false }
         let access = readAccess()
-        // A previously configured layout may start without access after an update.
-        if trusted == access {
-            if !access && !paused && (!hidden.isEmpty || customLayout) { recover() }
-            return access
-        }
-        trusted = access
-        if !access {
-            recover()
-        } else if !paused {
+        let changed = trusted != access
+        if changed { trusted = access }
+        if !access && !shuttingDown && (!hidden.isEmpty || customLayout || busy || folded) {
+            if pause == nil || pause == .layout {
+                recover(.unavailable)
+            } else if busy {
+                // Losing access while expanding on a manual pause cancels
+                // the pending moves without changing the user's choice.
+                generation += 1
+                busy = false
+                syncDivider()
+            }
+        } else if changed && access && !paused {
             delayLayout(.input)
         }
         return access
+    }
+
+    func setShortcutAvailable(_ available: Bool) {
+        if emergencyAvailable != available { emergencyAvailable = available }
+        if !available && (pause == nil || pause == .layout) { recover(.unavailable) }
     }
 
     func refresh() {
@@ -609,20 +628,22 @@ final class Manager: ObservableObject {
         }
     }
 
-    func recover(_ reason: String? = nil, transientLayout: Bool = false, finished: (() -> Void)? = nil) {
+    func recover(_ cause: Pause, _ reason: String? = nil, finished: (() -> Void)? = nil) {
         guard supported else { finished?(); return }
-        // Explicit pauses, the emergency shortcut and permission loss
-        // always cancel pending automatic resumption.
-        if transientLayout { layoutRecovery.interrupted() }
+        if cause == .layout || cause == .unavailable {
+            guard !shuttingDown, pause != .manual, pause != .safeMode else { finished?(); return }
+        }
+        if cause == .layout { layoutRecovery.interrupted() }
         else { layoutRecovery = LayoutRecovery() }
         clearLayoutDelay()
         generation += 1
         retryAfter = nil
-        paused = true
-        startup.end(defaults, retry: layoutRecovery.waiting)
-        // Shutdown expands the bar temporarily. Never publish a user pause
-        // while waiting for the original positions to be restored.
-        if !shuttingDown { defaults.set(!layoutRecovery.waiting, forKey:"paused") }
+        pause = cause
+        startup.end(defaults, retry: layoutRecovery.waiting || cause == .unavailable)
+        if cause == .manual {
+            defaults.set(true, forKey: "manualPause")
+            defaults.set(true, forKey: "paused")
+        }
         activeMenu = false
         busy = false
         expand()
@@ -659,6 +680,8 @@ final class Manager: ObservableObject {
 
     func resume() {
         guard checkAccess(), canManage, !busy, !activeMenu else { return }
+        defaults.removeObject(forKey: "manualPause")
+        defaults.set(false, forKey: "paused")
         startup.resume(defaults)
         layoutRecovery = LayoutRecovery()
         arrivals = ArrivalCheck()
@@ -666,8 +689,7 @@ final class Manager: ObservableObject {
     }
 
     private func beginHiding() {
-        paused = false
-        defaults.set(false, forKey:"paused")
+        pause = nil
         apply()
     }
 
@@ -715,11 +737,22 @@ final class Manager: ObservableObject {
         return true
     }
 
+    static func detachedRecoverySlots(_ rows: [Item]) -> [Slot]? {
+        let managed = rows.filter { $0.key != nil }
+        guard !managed.isEmpty, rows.contains(where: \.visible) else { return nil }
+        return managed.map { Slot($0.id, $0.key, left: false) }
+    }
+
     func tick() {
         guard supported else { return }
         let previous = trusted
         checkAccess()
         if previous != trusted { refresh() }
+        if pause == .unavailable && canManage && !busy && !activeMenu && !shuttingDown {
+            pause = nil
+            applySavedLayout()
+            return
+        }
         guard !services.isPreview, !busy, !activeMenu else { hiddenRetry.next([]); return }
         if !paused && canManage {
             guard automaticInputReady() else { hiddenRetry.next([]); return }
@@ -744,17 +777,15 @@ final class Manager: ObservableObject {
             lastIDs = ids
             refresh()
         }
-        if paused && layoutRecovery.waiting {
+        if pause == .layout && layoutRecovery.waiting {
             var slots: [Slot]?
             var repairable = Set<UInt32>()
             let idle = canManage && dragInputIsIdle(automatic:true)
             if idle && !divider.isVisible {
-                // While paused there is no hidden side. Require two stable,
-                // fully visible scans before reattaching and checking placement.
-                let managed = rows.filter { $0.key != nil }
-                if managed.allSatisfy(\.visible) {
-                    slots = managed.map { Slot($0.id, $0.key, left: false) }
-                }
+                // The expanded bar may overflow behind the notch. These two
+                // samples only authorize reattaching the divider. arrange()
+                // checks the actual boundary before any move or collapse.
+                slots = Self.detachedRecoverySlots(rows)
             } else if idle, let boundary = rows.first(where: { $0.id == dividerID }),
                       anchor(rows, at: boundary) != nil {
                 let bar = placementRows(rows, boundary:boundary)
@@ -773,7 +804,7 @@ final class Manager: ObservableObject {
         guard !paused, canManage, !hidden.isEmpty || customLayout else { return }
         let boundary = rows.first { $0.id == dividerID }
         if folded && boundary == nil {
-            recover("Hiding paused because the divider is missing.", transientLayout:true)
+            recover(.layout, "Hiding paused because the divider is missing.")
             return
         }
         let hiding = Set(hidden.keys)
@@ -927,7 +958,7 @@ final class Manager: ObservableObject {
                 }
                 let hint = showsIcon ? "Hold ⌘ and drag BarZen closer to the clock, then resume."
                     : "Turn on the BarZen icon in Zen Suite → Menu Bar, then ⌘-drag it closer to the clock and resume."
-                recover(hint, transientLayout:true); return
+                recover(.layout, hint); return
             }
             let bar = placementRows(all, boundary:boundary)
             let slots = bar.map { Slot($0.id, $0.key, left:$0.frame.midX < boundary.frame.minX) }
@@ -960,7 +991,7 @@ final class Manager: ObservableObject {
                     resetDivider()
                     continue
                 }
-                recover("Hiding paused because an item could not be identified.", transientLayout:true); return
+                recover(.layout, "Hiding paused because an item could not be identified."); return
             case .expand:
                 if folded { expand() }
                 return
@@ -979,7 +1010,7 @@ final class Manager: ObservableObject {
                     let remaining = Set(after.map(\.id))
                     guard let wall = after.first(where: { $0.id == dividerID }),
                           anchor(after, at: wall) != nil, kept.intersection(remaining).isSubset(of:visible) else {
-                        recover("Hiding paused because the layout changed.", transientLayout:true); return
+                        recover(.layout, "Hiding paused because the layout changed."); return
                     }
                     missed = after.filter {
                         $0.visible && abs($0.point.y - wall.point.y) < 5 &&
@@ -1011,7 +1042,7 @@ final class Manager: ObservableObject {
             case let .move(id,left):
                 guard let item = bar.first(where: { $0.id == id }),
                       let owner = item.key else {
-                    recover("Hiding paused. Could not verify placement."); return
+                    recover(.layout, "Hiding paused. Could not verify placement."); return
                 }
                 // A held mouse prevents a Command-drag. Wait for the user's
                 // gesture to finish instead of consuming the retry budget.
@@ -1035,7 +1066,7 @@ final class Manager: ObservableObject {
                         continue
                     case nil:
                         if !reset { reset = true; attempted.removeAll(); resetDivider(); continue }
-                        recover("Could not move \(item.name) to the visible side.", transientLayout:true); return
+                        recover(.layout, "Could not move \(item.name) to the visible side."); return
                     }
                 }
                 if !attempted.insert(id).inserted {
@@ -1066,7 +1097,7 @@ final class Manager: ObservableObject {
                         continue
                     }
                     if !reset { reset = true; attempted.removeAll(); resetDivider(); continue }
-                    recover("Hiding paused. Could not restore an icon.", transientLayout:true); return
+                    recover(.layout, "Hiding paused. Could not restore an icon."); return
                 }
                 if !left {
                     await restore(item,in:all,fallback:handle)

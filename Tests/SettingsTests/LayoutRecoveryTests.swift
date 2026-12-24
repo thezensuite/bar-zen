@@ -66,7 +66,7 @@ final class LayoutRecoveryTests: XCTestCase {
 
     @MainActor func testManualPauseSurvivesEveryEditAndDisplayChange() throws {
         let model = try fixture()
-        model.recover()
+        model.recover(.manual)
         let generation = model.generation
         model.placeTile(model.tiles[2], hidden: true, onto: "a")
         model.placeTile(model.tiles[1], hidden: false, onto: nil)
@@ -105,22 +105,23 @@ final class LayoutRecoveryTests: XCTestCase {
             model.toggle(model.tiles[0])
             model.resume()
             XCTAssertEqual(model.currentLayout, initial)
+            model.setShortcutAvailable(false)
             model.readAccess = { true }
             model.tick()
-            XCTAssertTrue(model.canManage)
-            XCTAssertTrue(model.paused)
-            model.emergencyAvailable = false
+            XCTAssertFalse(model.canManage)
+            XCTAssertEqual(model.pause, .unavailable)
             model.resume()
             XCTAssertTrue(model.paused)
-            model.emergencyAvailable = true
-            model.resume()
+            model.setShortcutAvailable(true)
+            model.tick()
             XCTAssertFalse(model.paused)
+            XCTAssertEqual(model.currentLayout, initial)
         }
     }
 
     @MainActor func testPauseWithoutSelectionsCanBeResumedAfterEditing() throws {
         let model = try fixture()
-        model.recover()
+        model.recover(.manual)
         model.toggle(model.tiles[0])
         model.toggle(model.tiles[1])
         XCTAssertTrue(model.hidden.isEmpty)
@@ -165,7 +166,7 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertEqual(model.layoutDelay, .input)
         XCTAssertEqual(model.defaults.dictionary(forKey: "hidden") as? [String: String],
                        ["a": "First", "b": "Second", "c": "Third"])
-        model.recover()
+        model.recover(.manual)
         model.automaticInputReady = { true }
         XCTAssertNil(model.layoutDelay)
         XCTAssertFalse(model.resumePendingLayout())
@@ -185,7 +186,7 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertEqual(height(), normal, accuracy: 1)
         model.failedOwners = [3: "b"]
         XCTAssertGreaterThan(height(), normal)
-        model.recover()
+        model.recover(.manual)
     }
 
     @MainActor func testRestoreVerifiedLayoutAfterRestartPreservesPauseAndOtherSettings() throws {
@@ -194,7 +195,7 @@ final class LayoutRecoveryTests: XCTestCase {
         let original = model.currentLayout
         model.rememberVerified(slots, visible: [4], ordered: true)
         XCTAssertEqual(SavedLayout.load(model.defaults), original)
-        model.recover()
+        model.recover(.manual)
         model.placeTile(model.tiles[2], hidden: true, onto: "b")
         model.defaults.set(50, forKey: "size")
         model.verifiedLayout = SavedLayout.load(model.defaults)
@@ -227,7 +228,7 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertNil(SavedLayout.load(model.defaults))
     }
 
-    @MainActor func testRevocationCancelsPendingDisplayChangeAndBlocksAutomaticResume() async throws {
+    @MainActor func testRevocationCancelsPendingDisplayChangeAndReschedulesOnIdle() async throws {
         let model = try fixture()
         model.screenChanged()
         let screenToken = model.generation
@@ -240,13 +241,18 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertFalse(model.busy)
         XCTAssertTrue(model.paused)
         XCTAssertFalse(model.folded)
-        XCTAssertTrue(model.defaults.bool(forKey: "paused"))
+        XCTAssertFalse(model.defaults.bool(forKey: "paused"))
+        model.automaticInputReady = { false }
+        model.tick()
+        XCTAssertFalse(model.paused)
+        XCTAssertEqual(model.layoutDelay, .input)
     }
 
     @MainActor func testMissingAccessAtStartupOnlyPausesConfiguredLayouts() throws {
         let model = try fixture()
         model.trusted = false
         model.readAccess = { false }
+        model.folded = false
         model.hidden = [:]
         model.refresh()
         XCTAssertFalse(model.paused)
@@ -255,7 +261,20 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertTrue(model.paused)
         model.readAccess = { true }
         model.tick()
-        XCTAssertTrue(model.paused)
+        XCTAssertFalse(model.paused)
+    }
+
+    @MainActor func testDetachedDividerCanRetryWithOverflowAfterTwoMatchingScans() throws {
+        var clipped = status(1, x: -40, visible: false)
+        clipped.extra = try XCTUnwrap(SystemExtra(identifier: "com.apple.menuextra.wifi", label: nil))
+        let suite = status(2, x: 42)
+        XCTAssertNil(Manager.detachedRecoverySlots([clipped]))
+        XCTAssertNil(Manager.detachedRecoverySlots([suite]))
+        let slots = try XCTUnwrap(Manager.detachedRecoverySlots([clipped, suite]))
+        var recovery = LayoutRecovery()
+        recovery.interrupted()
+        XCTAssertFalse(recovery.ready(slots, hiding: []))
+        XCTAssertTrue(recovery.ready(slots, hiding: []))
     }
 
     @MainActor func testNeighborSurvivesIDChangesWithoutGuessingBetweenSiblings() throws {
@@ -373,7 +392,7 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertNil(model.anchorItem)
         XCTAssertEqual(model.buttonID, 0)
         XCTAssertTrue(model.needsDivider)
-        model.recover()
+        model.recover(.manual)
         XCTAssertFalse(model.needsDivider)
         model.resume()
         model.hidden = [:]
@@ -384,7 +403,7 @@ final class LayoutRecoveryTests: XCTestCase {
         model.setIconVisible(true, image: nil)
         XCTAssertFalse(model.needsDivider)
         model.setIconVisible(false, image: nil)
-        model.recover(transientLayout: true)
+        model.recover(.layout)
         XCTAssertFalse(model.needsDivider)
     }
 
@@ -408,7 +427,7 @@ final class LayoutRecoveryTests: XCTestCase {
         XCTAssertEqual(model.currentLayout, original)
         XCTAssertTrue(model.folded)
         XCTAssertFalse(model.paused)
-        model.recover()
+        model.recover(.manual)
         XCTAssertTrue(model.paused)
         XCTAssertFalse(model.showsIcon)
         model.setIconVisible(true, image:icon)
@@ -446,10 +465,10 @@ final class LayoutRecoveryTests: XCTestCase {
     @MainActor func testLaunchSkipsEmptyPausedAndUntrustedLayouts() throws {
         let model = try fixture()
         model.automaticInputReady = { false }
-        model.paused = true
+        model.pause = .manual
         model.applySavedLayout()
         XCTAssertNil(model.layoutDelay)
-        model.paused = false
+        model.pause = nil
         model.trusted = false
         model.applySavedLayout()
         XCTAssertNil(model.layoutDelay)
@@ -460,7 +479,7 @@ final class LayoutRecoveryTests: XCTestCase {
         model.customLayout = true
         model.applySavedLayout()
         XCTAssertEqual(model.layoutDelay, .input)
-        model.recover()
+        model.recover(.manual)
         XCTAssertNil(model.layoutDelay)
         XCTAssertFalse(model.resumePendingLayout(manual:true))
     }
@@ -482,7 +501,7 @@ final class LayoutRecoveryTests: XCTestCase {
         let model = try fixture()
         model.automaticInputReady = { false }
         model.applySavedLayout()
-        defer { model.recover() }
+        defer { model.recover(.manual) }
         for dark in [false, true] {
             let panel = try ZenSnapshot.render(Dashboard(model: model, openSettings: {}), dark: dark)
             let layout = try ZenSnapshot.render(BarSettings(model: model), dark: dark)

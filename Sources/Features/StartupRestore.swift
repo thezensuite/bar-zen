@@ -5,6 +5,18 @@ import Policy
 /// marker only while applying the initial layout, scoped to this host's defaults.
 struct StartupRestore {
     private static let key = "startupRestoreAttempt"
+    private static let buildKey = "startupRestoreBuild"
+
+    // The Suite executable and the BarZen plugin can update independently.
+    // Installed plugins have a versioned, digest-qualified file name. Keep
+    // only that name and the host build, never the user's installation path.
+    static var currentBuild: String {
+        let host = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        var info = Dl_info()
+        guard dladdr(#dsohandle, &info) != 0, let path = info.dli_fname else { return host }
+        return host + "/" + URL(fileURLWithPath: String(cString: path)).lastPathComponent
+    }
+
     private enum Phase {
         case idle, pending(Int), applying(Int), safeMode
     }
@@ -17,7 +29,12 @@ struct StartupRestore {
 
     /// Consume the previous attempt before waiting for input or the menu bar.
     /// A second interrupted restore stays blocked until an explicit resume.
-    mutating func prepare(_ defaults: UserDefaults, enabled: Bool) -> Bool {
+    mutating func prepare(_ defaults: UserDefaults, enabled: Bool,
+                          build: String = Self.currentBuild) -> Bool {
+        if defaults.string(forKey: Self.buildKey) != build {
+            defaults.removeObject(forKey: Self.key)
+            defaults.set(build, forKey: Self.buildKey)
+        }
         let previous = max(0, defaults.integer(forKey: Self.key))
         if enabled && previous >= 2 {
             phase = .safeMode
