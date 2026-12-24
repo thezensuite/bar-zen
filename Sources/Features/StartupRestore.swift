@@ -88,3 +88,27 @@ struct StartupScan {
         return remaining > 0 ? .wait : .deferPass
     }
 }
+
+// A restored group can span the notch. Move our own divider to its
+// visible edge instead of moving each icon across an already ordered row.
+// Only cross a contiguous, fully identified group. Rescan before folding.
+extension StartupScan {
+    static func groupEnd(_ rows: [Item], boundary: Item, hiding: Set<String>,
+                         display: BarDisplay) -> Item? {
+        let group = rows.prefix { $0.key.map(hiding.contains) == true }
+        guard group.count > 1, let first = group.first, let last = group.last, last.visible,
+              display.bounds.contains(boundary.point), display.bounds.contains(first.point),
+              display.bounds.contains(last.point), last.frame.minX >= (display.rightEdgeArea ?? display.bounds).minX,
+              last.frame.minX >= boundary.frame.maxX - 1,
+              !rows.dropFirst(group.count).contains(where: { $0.key.map(hiding.contains) == true })
+        else { return nil }
+        var edge = min(first.frame.minX, boundary.frame.minX)
+        for item in group {
+            guard abs(item.point.y - boundary.point.y) < 5 else { return nil }
+            if abs(edge - boundary.frame.minX) <= 1 { edge = boundary.frame.maxX }
+            guard abs(item.frame.minX - edge) <= 1 else { return nil }
+            edge = item.frame.maxX
+        }
+        return last
+    }
+}

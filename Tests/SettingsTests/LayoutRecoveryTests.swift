@@ -352,6 +352,34 @@ final class LayoutRecoveryTests: XCTestCase {
         Item(id: id, pid: pid, app: nil, frame: CGRect(x: x, y: y, width: width, height: 37), visible: visible)
     }
 
+    func testStartupDividerMovesOnlyAcrossOneIdentifiedGroup() throws {
+        func icon(_ id: UInt32, _ x: CGFloat, visible: Bool = true, y: CGFloat = 0) -> Item {
+            var item = status(id, x: x, y: y, visible: visible)
+            item.extra = SystemExtra(identifier: "com.apple.menuextra.wifi", label: nil)
+            return item
+        }
+        let wall = status(1, x: 38, width: 17, visible: false)
+        let clipped = icon(2, 0, visible: false)
+        let last = icon(3, 55)
+        let unknown = status(4, x: 93)
+        let hiding: Set<String> = [try XCTUnwrap(last.key)]
+        let display = BarDisplay(frame: CGRect(x: 0, y: 0, width: 200, height: 100),
+                                 right: CGRect(x: 50, y: 63, width: 150, height: 37), desktopTop: 100)
+        func end(_ items: [Item], _ boundary: Item) -> UInt32? {
+            StartupScan.groupEnd(items, boundary: boundary, hiding: hiding, display: display)?.id
+        }
+        XCTAssertEqual(end([clipped, last, unknown], wall), last.id)
+        XCTAssertEqual(end([icon(5, 55, visible: false), icon(6, 93)], wall), 6)
+        XCTAssertNil(end([last], wall))
+        XCTAssertNil(end([icon(8, -38), clipped, last], wall))
+        XCTAssertNil(end([clipped, last, unknown, icon(7, 131)], wall))
+        XCTAssertNil(end([clipped, icon(3, 55, visible: false)], wall))
+        XCTAssertNil(end([clipped, icon(3, 62)], wall))
+        XCTAssertNil(end([clipped, icon(3, 55, y: 60)], wall))
+        XCTAssertNil(end([clipped, last], status(1, x: 93)))
+        XCTAssertNil(end([clipped, status(4, x: 55), icon(5, 93)], wall))
+    }
+
     func testSuiteAndBarZenUseOnlyTheRequestedIcon() throws {
         let wall = status(1, x: -1993, width: 3040, visible: false)
         let suite = status(2, x: 1047)

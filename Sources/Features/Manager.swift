@@ -690,7 +690,7 @@ final class Manager: ObservableObject {
 
     private func beginHiding() {
         pause = nil
-        apply()
+        apply(resuming: true)
     }
 
     func applySavedLayout() {
@@ -843,7 +843,7 @@ final class Manager: ObservableObject {
     }
 
     // Treat an uncertain placement as a reason to leave the bar expanded.
-    private func apply(keepFolded:Bool = false) {
+    private func apply(keepFolded:Bool = false, resuming: Bool = false) {
         guard checkAccess(), !busy, !activeMenu else { return }
         guard canManage, !paused else { expand(); return }
         clearLayoutDelay()
@@ -868,7 +868,7 @@ final class Manager: ObservableObject {
         // Revealing an icon or restoring a layout can still require expansion.
         if !keepFolded || !folded { expand() }
         schedule { [self] in
-            await arrange(token)
+            await arrange(token, resuming: resuming)
             if token == generation && !deferredLayout { await sortVisible(token) }
             guard token == generation else { return }
             busy = false
@@ -934,7 +934,8 @@ final class Manager: ObservableObject {
         }
     }
 
-    private func arrange(_ token: Int) async {
+    private func arrange(_ token: Int, resuming: Bool) async {
+        var checkGroup = !folded && (resuming || startup.isPending)
         let startedFolded = folded
         var attempted = Set<UInt32>()
         var retrying = Set<UInt32>()
@@ -974,13 +975,29 @@ final class Manager: ObservableObject {
             }
             if step == .stop { startupScan = StartupScan() }
             guard let step = check.confirmed(step) else { continue }
-            if startup.isPending && step != .stop {
+            if (startup.isPending || checkGroup) && step != .stop {
                 switch startupScan.observe(slots) {
                 case .wait: continue
                 case .deferPass:
                     delayLayout(.placement)
                     return
-                case .ready: startup.begin(defaults)
+                case .ready:
+                    startup.begin(defaults)
+                    if checkGroup {
+                        checkGroup = false
+                        if case .move(_, true) = step, failedOwners.isEmpty,
+                           let screen = NSScreen.screens.first,
+                           let last = StartupScan.groupEnd(bar, boundary: boundary, hiding: Set(hidden.keys),
+                               display: BarDisplay(frame: screen.frame, right: screen.auxiliaryTopRightArea,
+                                                   desktopTop: screen.frame.maxY)) {
+                            _ = await drag(boundary, beside: last, left: false, dividerID: dividerID)
+                            guard token == generation else { return }
+                            // The drop can land beyond the target. Revalidate
+                            // every owner on the hidden side before folding.
+                            resumingGroup = true
+                            continue
+                        }
+                    }
                 }
             }
             switch step {
