@@ -354,6 +354,7 @@ final class Manager: ObservableObject {
                                  visible: visible, ordered: ordering(rows) == nil)
             }
         }
+        verifyChange(rows)
         syncDivider()
     }
 
@@ -523,7 +524,38 @@ final class Manager: ObservableObject {
         }
     }
 
+    private struct VisibilityChange {
+        let owner: String
+        let window: UInt32
+        let hide: Bool
+        let generation: Int
+        let deadline: TimeInterval
+    }
+    private var requestedChange: VisibilityChange?
+
+    private func verifyChange(_ rows: [Item]) {
+        guard let change = requestedChange else { return }
+        guard change.generation == generation, !paused, canManage,
+              ProcessInfo.processInfo.systemUptime < change.deadline else {
+            requestedChange = nil
+            return
+        }
+        guard !busy, !activeMenu, !deferredLayout, retryAfter == nil,
+              currentLayout == verifiedLayout else { return }
+        requestedChange = nil
+        guard failedOwners[change.window] == nil, (hidden[change.owner] != nil) == change.hide,
+              let item = rows.first(where: { $0.id == change.window && $0.key == change.owner }) else { return }
+        SuiteAction.completed(item.visible != change.hide)
+    }
+
     private func setHidden(_ tile: Tile, _ hide: Bool) {
+        requestedChange = nil
+        // Only an explicit edit starts verification. Never infer intent from reconciliation.
+        if !paused, !services.isPreview, (hidden[tile.id] != nil) != hide, SuiteAction.requested,
+           let row = Item.bar().first(where: { $0.key == tile.id && tile.keys.contains($0.id) && $0.visible == hide }) {
+            requestedChange = VisibilityChange(owner: tile.id, window: row.id, hide: hide,
+                generation: generation, deadline: ProcessInfo.processInfo.systemUptime + 20)
+        }
         let live = Set(tiles.filter(\.running).map(\.id))
         let dormant = BundleMigration.dormantAliases(hidden: hidden, live: live)
         for (alias, owner) in dormant where owner == tile.id && hidden[alias] != nil {
